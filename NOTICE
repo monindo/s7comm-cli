@@ -1,0 +1,12 @@
+s7comm-cli (com.monindo.protocol:s7comm-cli)
+Copyright (C) 2026 Arnaud Rolly
+Licensed under the GNU Affero General Public License, version 3 only (see LICENSE).
+
+The agent skills (the directory "skills" of the resources, and the output of "s7 skills") are licensed under MIT-0. Each skill
+has its own LICENSE file.
+
+It includes picocli (https://picocli.info), Copyright 2017 Remko Popma, licensed under the Apache License 2.0
+(META-INF/licenses/Apache-2.0.txt in the jar).
+
+SIMATIC, S7, STEP 7 and TIA Portal are trademarks of Siemens AG. This product is not affiliated with Siemens AG and is not
+endorsed by it.

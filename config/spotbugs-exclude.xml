@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SpotBugs + FindSecBugs exclusions. Every entry names its classes and bug pattern and says why it is safe.
+  Listed and reviewed in internal/security/SECURITY_TEST_RESULTS.md. Adding, widening or removing an entry is an
+  approval gate (see AGENTS.md): add nothing without a justification here.
+-->
+<FindBugsFilter>
+    <!-- Main.main is the only call of System.exit. A command-line tool returns its exit code to the shell. -->
+    <Match>
+        <Class name="com.monindo.protocol.s7comm.cli.Main" />
+        <Method name="main" />
+        <Bug pattern="DM_EXIT" />
+    </Match>
+</FindBugsFilter>

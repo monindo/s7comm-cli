@@ -1,0 +1,11 @@
+# The files of the agent skills, one path on each line. Each skill also gets the LICENSE of this directory.
+# SkillsContentTest checks this list against the files.
+s7-cli/SKILL.md
+s7-cli/references/addresses.md
+s7-serve/SKILL.md
+s7-serve/references/config.md
+s7-troubleshoot/SKILL.md
+s7-troubleshoot/references/checks.md
+s7-survey/SKILL.md
+s7-commissioning/SKILL.md
+s7-report-anomaly/SKILL.md

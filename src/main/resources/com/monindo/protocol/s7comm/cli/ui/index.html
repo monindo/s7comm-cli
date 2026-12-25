@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>s7 ui</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>s7 ui</h1>
+  <span id="site" class="muted"></span>
+  <span id="lock" class="lock" hidden></span>
+  <span id="version" class="muted right"></span>
+</header>
+<main>
+  <section aria-labelledby="cpus-title">
+    <h2 id="cpus-title">CPUs</h2>
+    <form id="add-form" class="row">
+      <input id="add-host" placeholder="IP address" aria-label="Address of a CPU" maxlength="200" required>
+      <label class="check">Slot <input id="add-slot" type="number" min="0" max="31" value="1" class="short"></label>
+      <label class="check">Port <input id="add-port" type="number" min="1" max="65535" value="102" class="short"></label>
+      <button type="submit">Add</button>
+    </form>
+    <ul id="cpu-list" class="list"></ul>
+  </section>
+  <section aria-labelledby="values-title">
+    <h2 id="values-title">Values</h2>
+    <form id="address-form" class="row">
+      <select id="kind" aria-label="What to add" hidden>
+        <option value="address">Address</option>
+        <option value="variable">Variable</option>
+      </select>
+      <input id="address" placeholder="DB1.DBD4:REAL" aria-label="Address with its type, or name of a variable"
+             maxlength="1000" required>
+      <button id="address-add" type="submit" disabled>Add</button>
+      <button id="browse" type="button" hidden>Variables…</button>
+      <button id="refresh" type="button" disabled>Refresh</button>
+      <label class="check"><input id="live" type="checkbox"> Live (2 s)</label>
+    </form>
+    <div class="scroll">
+      <table id="value-table" class="striped">
+        <thead><tr><th scope="col">Name</th><th scope="col">Address or variable</th><th scope="col">Value</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <section aria-labelledby="detail-title">
+    <h2 id="detail-title">Detail</h2>
+    <div id="detail-body" class="scroll"><p class="muted">Select a CPU.</p></div>
+  </section>
+</main>
+<footer id="status" role="status" aria-live="polite"></footer>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Confirm the change</h2>
+  <p id="question"></p>
+  <p class="muted">The CPU controls real equipment. The change is sent only if the value before is still the same.</p>
+  <div class="row end">
+    <button id="cancel" type="button">Cancel</button>
+    <button id="send" type="button" class="danger">Send</button>
+  </div>
+</dialog>
+</body>
+</html>

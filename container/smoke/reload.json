@@ -1,0 +1,9 @@
+{
+  "schema": "s7comm-serve/1",
+  "network": { "bind": "0.0.0.0" },
+  "stateDir": "/var/lib/s7",
+  "values": [
+    { "name": "level", "address": "DB1.DBD0:DINT", "source": { "fixed": 42 } },
+    { "name": "setpoint", "address": "DB1.DBD4:DINT", "writable": true, "source": { "fixed": 7 } }
+  ]
+}
