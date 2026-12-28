@@ -45,7 +45,7 @@ class McpTest {
         try (McpTestClient c = McpTestClient.cli(cpu, "mcp")) {
             assertThat(c.initialize().toString()).contains("Read-only");
             assertThat(c.result("tools/list", Map.of()).toString()).contains("name=read").doesNotContain("name=write");
-            for (String tool : List.of("probe", "info", "blocks", "clock")) {
+            for (String tool : List.of("slots", "info", "blocks", "clock")) {
                 assertThat(c.call(tool, at)).as(tool).containsEntry("isError", false);
             }
             Map<String, Object> read = new LinkedHashMap<>(at);

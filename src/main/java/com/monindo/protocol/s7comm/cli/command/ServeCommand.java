@@ -123,7 +123,9 @@ public final class ServeCommand extends BaseCommand {
                 endpoint = MetricsEndpoint.start(metricsAt.get(), readers, () -> running.metrics());
                 console().note().accept("metrics on http://" + metrics + "/metrics");
             }
-            HangUp.handle(reload::release);
+            if (console().via() == Console.Via.CLI) {
+                HangUp.handle(reload::release); // The signal belongs to the process, not to an operation of a page.
+            }
             if (watch) {
                 watcher = ConfigWatch.start(file, reload::release);
             }

@@ -14,20 +14,78 @@ help them. It is built on the [s7comm-java-client](https://github.com/monindo/s7
 
 **Status: in development.** Version 0.x: the commands, their options and their outputs can change before 1.0.
 
+## Help us: check it with your devices
+
+We test `s7` against third-party software in a lab. We now need results from real CPUs. If you have a CPU on a test bench, run:
+
+```bash
+s7 probe 192.0.2.10
+```
+
+The command changes no value and no configuration. It opens subscriptions for a few seconds and ends them; `--no-subscribe` leaves
+them out. It writes a report on your computer and sends it to nobody. The report holds the address, the names and the values of the
+CPU.
+
+Send the report to **dev@monindo.com**, also when every check passes. If you can, compare ten values with a tool that you trust, and
+tell us the result. [Check a real CPU](docs/how-to/check-a-device.md) gives the details.
+
 ## What it does
 
 - **Read and write** by address with `read`, `watch` and `write`, or by name over TLS with `plus`.
-- **Look at a CPU**: `probe`, `info`, `blocks`, `clock` and `upload`.
+- **Look at a CPU**: `slots`, `info`, `blocks`, `clock` and `upload`.
 - **Change values safely**: a dry run, a confirmation, an audit trail and a read-only lock. `undo` takes a change back.
+- **Check a CPU on a test bench**: `probe` tries everything that reads, and `probe-write` the writes. Both write a report.
 - **Document a site**: `survey`, `snapshot` and `diff` show what is there and what changed.
 - **Check a new installation**: `checkout` runs a plan, and writes Markdown and JUnit reports.
 - **Simulate a CPU**: `sim` starts from options or from a snapshot. `serve` takes live values from files, web servers or a script, and gives them by address
   or by name.
-- **Show values in a browser**: `ui` opens a page on this computer.
+- **Show values in a browser**: `ui` opens a page on this computer, with every feature of the command.
 - **Work with AI agents**: `mcp` gives an agent tools, read-only by default. `skills install` teaches an agent to use the command.
   `describe` gives every command in JSON.
 
 ## Get it
+
+### Windows
+
+There is no Windows package yet. Use the jar, with a Java runtime from `winget`. You need Windows 10 or 11.
+
+1. In PowerShell, install Java 21:
+
+```powershell
+winget install --id EclipseAdoptium.Temurin.21.JRE --exact
+```
+
+2. Close PowerShell and open it again, so that it finds Java.
+3. Download the latest version, and make the command `s7`:
+
+```powershell
+$dir = "$env:LOCALAPPDATA\Programs\s7"
+$url = "https://maven.monindo.com/com/monindo/protocol/s7comm-cli"
+$version = ([xml](curl.exe -fsSL "$url/maven-metadata.xml")).metadata.versioning.release
+New-Item -ItemType Directory -Force $dir | Out-Null
+curl.exe -fsSLo "$dir\s7.jar" "$url/$version/s7comm-cli-$version-all.jar"
+Set-Content "$dir\s7.cmd" '@java -jar "%~dp0s7.jar" %*'
+```
+
+4. Add the folder to your `PATH`, one time only:
+
+```powershell
+$path = [Environment]::GetEnvironmentVariable('Path', 'User')
+[Environment]::SetEnvironmentVariable('Path', "$path;$dir", 'User')
+```
+
+5. Open a new terminal. The command works in PowerShell and in the Command Prompt:
+
+```powershell
+s7 version
+```
+
+To upgrade, do step 3 again. Your site profiles do not change.
+
+Windows Firewall can ask about Java when you start `s7 sim` or `s7 serve`. Allow it on the private network only if other
+computers must connect.
+
+### Other systems, or the jar
 
 You need Java 21 or later. Download the self-contained jar from the Maven repository of Monindo,
 `https://maven.monindo.com`, or run it with [JBang](https://www.jbang.dev/):
@@ -48,7 +106,7 @@ To build it from the sources, see [CONTRIBUTING.md](CONTRIBUTING.md). Then run
 
 ## Quick start
 
-In these examples, `s7` is `java -jar s7.jar`: make it a shell alias.
+In these examples, `s7` is the command that you made on Windows, or `java -jar s7.jar`: for the jar, make it a shell alias.
 
 Start a simulated CPU, then read from it in another terminal:
 
@@ -61,7 +119,7 @@ s7 write 127.0.0.1 --port 1102 DB1.DBW8:INT 1500
 Read from a real S7-300:
 
 ```bash
-s7 probe 192.0.2.10
+s7 slots 192.0.2.10
 s7 read 192.0.2.10 --slot 2 DB1.DBD4:REAL
 ```
 
@@ -84,6 +142,7 @@ s7 read 192.0.2.10 --slot 2 DB1.DBD4:REAL
 | Publish a value as a CPU | [Publish a value](docs/tutorials/publish-a-value.md) |
 | Read an S7-1200 or S7-1500 by name | [Read by name](docs/how-to/read-by-name.md) |
 | Work on a real site | [Use a site profile](docs/how-to/use-a-site-profile.md) |
+| Check a CPU on a test bench, and send a report | [Check a real CPU](docs/how-to/check-a-device.md) |
 | Connect an AI agent | [Connect an AI agent](docs/how-to/connect-an-ai-agent.md) |
 | Understand the safety rules | [Safety rules](docs/explanation/safety.md) |
 | See every command and option | [Commands](docs/reference/commands.md) |

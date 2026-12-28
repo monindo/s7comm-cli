@@ -17,7 +17,7 @@ How-to guide. `s7 mcp` gives an AI agent tools to read CPUs, with the Model Cont
 
 Without a site profile, the agent can read from each CPU that this computer reaches.
 
-The tools are `list_cpus`, `probe`, `info`, `read`, `watch`, `blocks`, `clock` and `snapshot`.
+The tools are `list_cpus`, `slots`, `info`, `read`, `watch`, `blocks`, `clock` and `snapshot`.
 For variables by name, they are `session_info`, `list_variables`, `read_variables`, `watch_variables` and `snapshot_variables`. The
 site profile then needs the `certificate` of the CPU. None of these tools changes a CPU. A result over
 256 KiB goes to a file of the state directory, and the agent gets its path.

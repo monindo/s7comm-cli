@@ -10,6 +10,11 @@ public interface Confirmer {
     /** Asks one question. The answer is empty when nobody can answer. */
     Optional<Boolean> ask(String question);
 
+    /** Asks one question that is there as data. By default, the person gets its text. */
+    default Optional<Boolean> ask(Question question) {
+        return ask(question.text());
+    }
+
     /**
      * Confirms one question that a person approved before, and no other one. The question holds the change and the value
      * before it: another question means another change.
@@ -22,6 +27,24 @@ public interface Confirmer {
             boolean same = question.equals(approved);
             other.set(!same);
             return Optional.of(same);
+        };
+    }
+
+    /** As {@link #only(String, AtomicBoolean)}, for a question as data: each item must be the same. */
+    static Confirmer only(Question approved, AtomicBoolean other) {
+        return new Confirmer() {
+            @Override
+            public Optional<Boolean> ask(String question) {
+                other.set(true);
+                return Optional.of(false);
+            }
+
+            @Override
+            public Optional<Boolean> ask(Question question) {
+                boolean same = question.equals(approved);
+                other.set(!same);
+                return Optional.of(same);
+            }
         };
     }
 }

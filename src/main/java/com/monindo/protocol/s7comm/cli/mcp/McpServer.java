@@ -1,6 +1,7 @@
 package com.monindo.protocol.s7comm.cli.mcp;
 
 import com.monindo.protocol.s7comm.cli.config.SecureFiles;
+import com.monindo.protocol.s7comm.cli.args.Arguments;
 import com.monindo.protocol.s7comm.cli.json.Json;
 import com.monindo.protocol.s7comm.cli.json.JsonException;
 import com.monindo.protocol.s7comm.cli.json.JsonReader;
@@ -169,7 +170,7 @@ public final class McpServer {
     }
 
     /** A question to the person that waits for the retry of the client (version 2026-07-28). */
-    private record Confirmation(String tool, McpTools.Call call, String question, Instant expires) {
+    private record Confirmation(String tool, Arguments.Call call, String question, Instant expires) {
     }
 
     /**
@@ -526,7 +527,7 @@ public final class McpServer {
             error(id, -32602, "unknown tool: " + Text.oneLine(cut(name)), null);
             return;
         }
-        McpTools.Call call;
+        Arguments.Call call;
         try {
             call = McpTools.call(tool.get(), params.get("arguments"));
         } catch (IllegalArgumentException e) {
@@ -574,7 +575,7 @@ public final class McpServer {
      * @return the approval, or empty when the call has its answer already
      */
     private Optional<Approval> approval(Object id, boolean modern, Map<?, ?> params, String name,
-            McpTools.Call call) {
+            Arguments.Call call) {
         Writes w = writes.orElseThrow();
         if (!w.confirmEach()) {
             return Optional.of(new Approval.Auto());
@@ -681,7 +682,7 @@ public final class McpServer {
         }
     }
 
-    private void run(Object id, boolean modern, McpTools.Tool tool, McpTools.Call call, AtomicBoolean stop,
+    private void run(Object id, boolean modern, McpTools.Tool tool, Arguments.Call call, AtomicBoolean stop,
             Approval approval) {
         long t0 = System.nanoTime();
         try {

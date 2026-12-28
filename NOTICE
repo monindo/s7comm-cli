@@ -8,5 +8,12 @@ has its own LICENSE file.
 It includes picocli (https://picocli.info), Copyright 2017 Remko Popma, licensed under the Apache License 2.0
 (META-INF/licenses/Apache-2.0.txt in the jar).
 
+The page of "s7 ui" includes these files without a change. The jar has their licences in META-INF/licenses:
+
+- vue 3.5.48 (https://vuejs.org), Copyright (c) 2018-present, Yuxi (Evan) You, licensed under the MIT License (MIT-vue.txt)
+- vuetify 4.4.2 (https://vuetifyjs.com), Copyright (c) 2016-now Vuetify, LLC, licensed under the MIT License (MIT-vuetify.txt)
+
+It also includes some icons of @mdi/js 7.4.47 (https://pictogrammers.com), licensed under the Apache License 2.0 (Apache-2.0.txt).
+
 SIMATIC, S7, STEP 7 and TIA Portal are trademarks of Siemens AG. This product is not affiliated with Siemens AG and is not
 endorsed by it.

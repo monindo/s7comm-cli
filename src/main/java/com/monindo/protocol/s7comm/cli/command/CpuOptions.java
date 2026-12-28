@@ -27,7 +27,7 @@ final class CpuOptions {
     private Integer rack;
 
     @Option(names = "--slot", description = "The slot of the CPU: 1 for most S7-1200 and S7-1500, 2 for an S7-300. "
-            + "Default: 1.")
+            + "Default: 1; probe and probe-write search it.")
     private Integer slot;
 
     @Option(names = "--type", description = "The kind of connection: pg, op or basic. Default: pg.")
@@ -93,6 +93,18 @@ final class CpuOptions {
         return new Target(host, cpu.map(SiteProfile.Cpu::host).orElse(host), p, r, t, local, remote,
                 timeout(pick(timeout, cpu.flatMap(SiteProfile.Cpu::timeout), "3s")), reports,
                 cpu.map(SiteProfile.Cpu::addresses).orElse(Map.of()), profile, null);
+    }
+
+    /** Whether the command line or the profile says where the CPU is: then no search of the slot is necessary. */
+    boolean placed(Console console, String host) {
+        Optional<SiteProfile.Cpu> cpu = cpu(console, profile(console, site), host);
+        return slot != null || tsaps != null || cpu.flatMap(SiteProfile.Cpu::slot).isPresent()
+                || cpu.flatMap(SiteProfile.Cpu::tsaps).isPresent();
+    }
+
+    /** Whether the user wants the anomaly reports on the standard error too. */
+    boolean reports() {
+        return reports;
     }
 
     private static <T> T pick(T option, Optional<T> profile, T otherwise) {

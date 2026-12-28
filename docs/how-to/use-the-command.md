@@ -5,7 +5,7 @@ How-to guide.
 ## Find the connection settings
 
 ```bash
-s7 probe 192.0.2.10
+s7 slots 192.0.2.10
 ```
 
 The table shows the slots that accept a connection. Several slots can accept: take 1 for an S7-1200 or S7-1500, and 2 for an

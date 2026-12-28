@@ -100,29 +100,78 @@ class UiTest {
         return JsonReader.readObject(r.body());
     }
 
+    /** Waits for the end of a job, and gives it. */
+    private Map<String, Object> ended(Object job) throws Exception {
+        long last = 0;
+        while (true) {
+            Map<String, Object> d = JsonReader.readObject(send(page("/api/events?after=" + last)).body());
+            for (Object e : (List<?>) d.get("events")) {
+                Map<?, ?> m = (Map<?, ?>) e;
+                if (job.equals(m.get("job")) && m.get("kind").equals("state")) {
+                    Map<String, Object> state = object(m.get("data"));
+                    if (List.of("done", "cancelled").contains(state.get("state"))) {
+                        return state;
+                    }
+                }
+            }
+            last = (Long) d.get("last");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(Object o) {
+        return (Map<String, Object>) o;
+    }
+
+    private Map<String, Object> job(String operation, String arguments) throws Exception {
+        return ended(api("/api/jobs", "{\"operation\":\"" + operation + "\",\"arguments\":" + arguments + "}").get("job"));
+    }
+
+    private String result(String operation, String arguments) throws Exception {
+        return send(page("/api/jobs/" + job(operation, arguments).get("job") + "/result")).body();
+    }
+
+    private static String plan(Map<String, Object> job) {
+        return "{\"plan\":\"" + job.get("plan") + "\"}";
+    }
+
     @Test
     void theGuardsRefuseEveryOtherRequest() throws Exception {
         ui();
-        assertThat(send(HttpRequest.newBuilder(URI.create(base + "/"))).statusCode()).isEqualTo(401);
+        HttpResponse<String> refused = send(HttpRequest.newBuilder(URI.create(base + "/")));
+        assertThat(refused.statusCode()).isEqualTo(401);
+        assertThat(refused.body()).contains("<b>Monindo</b> s7", "no key").doesNotContain("src=", "href=", "@");
+        assertThat(send(HttpRequest.newBuilder(URI.create(base + "/api/jobs"))).statusCode()).isEqualTo(401);
+        assertThat(send(HttpRequest.newBuilder(URI.create(base + "/app.js"))).statusCode()).isEqualTo(401);
         assertThat(send(HttpRequest.newBuilder(URI.create(base + "/?token=00"))).statusCode()).isEqualTo(401);
-        HttpResponse<String> index = send(page("/"));
-        assertThat(index.statusCode()).isEqualTo(200);
-        assertThat(index.headers().firstValue("Content-Security-Policy").orElseThrow()).contains("default-src 'none'");
-        for (String file : List.of("/app.js", "/app.css", "/api/info")) {
-            assertThat(send(page(file)).statusCode()).isEqualTo(200);
+        for (String file : Assets.FILES) {
+            assertThat(send(page("/" + file)).statusCode()).as(file).isEqualTo(200);
         }
-        assertThat(send(page("/other")).statusCode()).isEqualTo(404);
-        assertThat(send(page("/api/call").DELETE()).statusCode()).isEqualTo(405);
-        assertThat(send(page("/api/call").header("Origin", "http://example.com")
+        assertThat(send(page("/icon.svg")).body()).startsWith("<svg").doesNotContain("@");
+        assertThat(send(page("/api/info")).statusCode()).isEqualTo(200);
+        for (String path : List.of("/other", "/index.html", "/refused.html", "/?x=1", "/vendor/", "/../brand.json", "/api/jobs/00/result")) {
+            assertThat(send(page(path)).statusCode()).as(path).isEqualTo(404);
+        }
+        assertThat(send(page("/api/jobs").DELETE()).statusCode()).isEqualTo(405);
+        assertThat(send(page("/api/jobs").header("Origin", "http://example.com")
                 .header("Content-Type", "application/json").POST(BodyPublishers.ofString("{}"))).statusCode())
                 .isEqualTo(403);
-        assertThat(send(page("/api/call").header("Origin", base).header("Content-Type", "text/plain")
+        assertThat(send(page("/api/jobs").header("Content-Type", "application/json").POST(BodyPublishers.ofString("{}")))
+                .statusCode()).isEqualTo(403);
+        for (String site : List.of("cross-site", "same-site")) { // Another port of this computer is the same site.
+            assertThat(send(page("/api/jobs").header("Sec-Fetch-Site", site)).statusCode()).isEqualTo(403);
+        }
+        assertThat(send(page("/").header("Sec-Fetch-Site", "none")).statusCode()).isEqualTo(200);
+        assertThat(send(page("/api/jobs").header("Origin", base).header("Content-Type", "text/plain")
                 .POST(BodyPublishers.ofString("{}"))).statusCode()).isEqualTo(415);
-        assertThat(post("/api/call", "nonsense").statusCode()).isEqualTo(400);
-        assertThat(post("/api/call", "x".repeat(70_000)).statusCode()).isEqualTo(413);
+        assertThat(post("/api/jobs", "nonsense").statusCode()).isEqualTo(400);
+        assertThat(post("/api/jobs", "x".repeat(70_000)).statusCode()).isEqualTo(413);
         assertThat(post("/api/nothing", "{}").statusCode()).isEqualTo(404);
-        assertThat(post("/api/call", "{\"tool\":\"write\"}").statusCode()).isEqualTo(400);
-        assertThat(post("/api/call", "{\"tool\":\"read\",\"arguments\":{}}").statusCode()).isEqualTo(400);
+        assertThat(post("/api/jobs", "{\"operation\":\"mcp\"}").statusCode()).isEqualTo(400);
+        assertThat(post("/api/jobs", "{\"operation\":\"read\",\"arguments\":{}}").statusCode()).isEqualTo(400);
+        assertThat(post("/api/jobs", "{\"operation\":\"read\",\"arguments\":{\"cpu\":\"x\",\"addresses\":[\"y\"],\"yes\":true}}")
+                .statusCode()).isEqualTo(400);
+        assertThat(send(page("/api/events")).statusCode()).isEqualTo(400);
         // A request for another host name, as a DNS rebinding sends it.
         try (Socket s = new Socket("127.0.0.1", URI.create(base).getPort())) {
             s.getOutputStream().write("GET / HTTP/1.1\r\nHost: attacker.example\r\nConnection: close\r\n\r\n"
@@ -132,35 +181,82 @@ class UiTest {
     }
 
     @Test
-    void theApiReadsAndAWriteNeedsItsPlan() throws Exception {
+    void eachLoadOfThePageHasItsNonce() throws Exception {
+        ui();
+        java.util.Set<String> nonces = new java.util.HashSet<>();
+        for (int i = 0; i < 3; i++) {
+            HttpResponse<String> index = send(page("/"));
+            String policy = index.headers().firstValue("Content-Security-Policy").orElseThrow();
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("style-src 'self' 'nonce-([0-9a-f]{32})';").matcher(policy);
+            assertThat(m.find()).isTrue();
+            assertThat(index.body()).contains("content=\"" + m.group(1) + "\"");
+            assertThat(policy).contains("default-src 'none'; script-src 'self';").doesNotContain("unsafe");
+            nonces.add(m.group(1));
+        }
+        assertThat(nonces).hasSize(3);
+        assertThat(send(page("/app.js")).headers().firstValue("Content-Security-Policy").orElseThrow()).doesNotContain("nonce");
+    }
+
+    @Test
+    void anOperationReadsAndAWriteNeedsItsPlan() throws Exception {
         cpu.profile("");
         ui("--site", "lab");
         assertThat(send(page("/api/info")).body()).contains("\"site\":\"lab\"");
-        assertThat(post("/api/call", "{\"tool\":\"list_cpus\"}").body()).contains("press", "counter");
-        assertThat(post("/api/call", "{\"tool\":\"info\",\"arguments\":{\"cpu\":\"press\"}}").body()).contains("RUN");
-        String write = "{\"tool\":\"write\",\"arguments\":{\"cpu\":\"press\",\"address\":\"counter\",\"values\":[\"%s\"]}}";
-        Map<String, Object> plan = api("/api/plan", write.formatted("21"));
-        assertThat((String) plan.get("question")).contains("DB1.DBW0:INT", "value 21", "before 7", "press");
+        assertThat(result("site", "{}")).contains("press", "counter");
+        assertThat(result("info", "{\"cpu\":\"press\"}")).contains("RUN");
+        assertThat(job("info", "{\"cpu\":\"press\"}")).containsEntry("command", "s7 info --site=lab -- press");
+        String write = "{\"cpu\":\"press\",\"address\":\"counter\",\"values\":[\"%s\"]}";
+        Map<String, Object> planned = job("write", write.formatted("21"));
+        assertThat(String.valueOf(planned.get("question"))).contains("DB1.DBW0:INT", "value 21", "before 7", "press");
         assertThat(cpu.counter()).isEqualTo(7);
-        String send = "{\"plan\":\"" + plan.get("plan") + "\"}";
-        assertThat(api("/api/send", send)).containsEntry("code", 0L);
+        assertThat(ended(api("/api/jobs", plan(planned)).get("job"))).containsEntry("code", 0L).containsEntry("sends", true);
         assertThat(cpu.counter()).isEqualTo(21);
-        assertThat(post("/api/send", send).statusCode()).isEqualTo(410);
+        assertThat(post("/api/jobs", plan(planned)).statusCode()).isEqualTo(410);
 
-        plan = api("/api/plan", write.formatted("22"));
+        planned = job("write", write.formatted("22"));
         assertThat(cpu.cpu("write", "DB1.DBW0:INT", "30", "--yes").code()).isZero();
-        assertThat(api("/api/send", "{\"plan\":\"" + plan.get("plan") + "\"}").toString()).contains("not sent");
+        assertThat((String) ended(api("/api/jobs", plan(planned)).get("job")).get("error")).contains("not sent");
         assertThat(cpu.counter()).isEqualTo(30);
 
-        plan = api("/api/plan", write.formatted("23"));
-        assertThat(post("/api/cancel", "{\"plan\":\"" + plan.get("plan") + "\"}").statusCode()).isEqualTo(200);
-        assertThat(post("/api/send", "{\"plan\":\"" + plan.get("plan") + "\"}").statusCode()).isEqualTo(410);
-        assertThat(api("/api/plan", write.formatted("x"))).containsKey("error");
+        planned = job("write", write.formatted("23"));
+        assertThat(post("/api/cancel", plan(planned)).statusCode()).isEqualTo(200);
+        assertThat(post("/api/jobs", plan(planned)).statusCode()).isEqualTo(410);
+        Map<String, Object> wrong = job("write", write.formatted("x"));
+        assertThat(wrong.get("plan")).isNull();
+        assertThat(wrong.get("error")).isNotNull();
         assertThat(cpu.audit()).content().contains("\"via\":\"ui\"");
     }
 
     @Test
-    void theApiKnowsVariablesByName() throws Exception {
+    void liveValuesComeUntilTheStopAndAPageThatLoadsAgainGetsThem() throws Exception {
+        cpu.profile("");
+        ui("--site", "lab");
+        Object live = api("/api/jobs", "{\"operation\":\"watch\",\"arguments\":{\"cpu\":\"press\",\"addresses\":[\"counter\"],"
+                + "\"interval\":\"50ms\"}}").get("job");
+        long last = 0;
+        List<Object> values = new java.util.ArrayList<>();
+        while (values.size() < 2) {
+            Map<String, Object> d = JsonReader.readObject(send(page("/api/events?after=" + last)).body());
+            last = (Long) d.get("last");
+            for (Object e : (List<?>) d.get("events")) {
+                if ("line".equals(object(e).get("kind"))) {
+                    values.add(object(object(e).get("data")).get("value"));
+                    cpu.memory.set("DB1.DBW0:INT", com.monindo.protocol.s7comm.S7Value.int16(8));
+                }
+            }
+        }
+        assertThat(values).containsExactly(7L, 8L);
+        // Reads go on during the live values.
+        assertThat(result("read", "{\"cpu\":\"press\",\"addresses\":[\"counter\"]}")).contains("\"value\": 8");
+        assertThat(api("/api/cancel", "{\"job\":\"" + live + "\"}")).containsEntry("cancelled", true);
+        assertThat(ended(live)).containsEntry("state", "cancelled");
+        assertThat(api("/api/cancel", "{\"job\":\"" + live + "\"}")).containsEntry("cancelled", false);
+        assertThat(send(page("/api/events?after=0")).body()).contains("\"kind\":\"line\"", "\"lost\":false");
+        assertThat(send(page("/api/jobs")).body()).contains(String.valueOf(live));
+    }
+
+    @Test
+    void anOperationKnowsVariablesByName() throws Exception {
         SymbolMemory memory = SymbolMemory.builder().dataBlock(1, "Tank", b -> b.variable("count", S7Type.INT)
                 .variable("level", S7Type.REAL)).build();
         try (S7PlusServer plus = S7PlusServer.builder(new InetSocketAddress("127.0.0.1", 0)).memory(memory)
@@ -168,17 +264,14 @@ class UiTest {
             plus.start();
             cpu.plusProfile(plus.address().getPort(), plus.certificateSha256());
             ui("--site", "lab");
-            assertThat(post("/api/call", "{\"tool\":\"list_cpus\"}").body()).contains("\"byName\":true");
-            assertThat(post("/api/call", "{\"tool\":\"session_info\",\"arguments\":{\"cpu\":\"tank\"}}").body()).contains("RUN");
-            assertThat(post("/api/call", "{\"tool\":\"list_variables\",\"arguments\":{\"cpu\":\"tank\"}}").body())
-                    .contains("Tank.level");
-            assertThat(post("/api/call", "{\"tool\":\"read_variables\",\"arguments\":{\"cpu\":\"tank\",\"names\":[\"count\"]}}")
-                    .body()).contains("\"value\":0");
-            Map<String, Object> plan = api("/api/plan", "{\"tool\":\"write_variable\",\"arguments\":{\"cpu\":\"tank\","
-                    + "\"name\":\"count\",\"values\":[\"6\"]}}");
-            assertThat((String) plan.get("question")).contains("Tank.count", "value 6", "before 0");
+            assertThat(result("site", "{}")).contains("\"byName\": true");
+            assertThat(result("plus-info", "{\"cpu\":\"tank\"}")).contains("RUN");
+            assertThat(result("plus-symbols", "{\"cpu\":\"tank\"}")).contains("Tank.level");
+            assertThat(result("plus-read", "{\"cpu\":\"tank\",\"names\":[\"count\"]}")).contains("\"value\": 0");
+            Map<String, Object> planned = job("plus-write", "{\"cpu\":\"tank\",\"name\":\"count\",\"values\":[\"6\"]}");
+            assertThat(String.valueOf(planned.get("question"))).contains("Tank.count", "value 6", "before 0");
             assertThat(memory.get("Tank.count").asLong()).isZero();
-            assertThat(api("/api/send", "{\"plan\":\"" + plan.get("plan") + "\"}")).containsEntry("code", 0L);
+            assertThat(ended(api("/api/jobs", plan(planned)).get("job"))).containsEntry("code", 0L);
             assertThat(memory.get("Tank.count").asLong()).isEqualTo(6);
         }
     }
@@ -187,9 +280,8 @@ class UiTest {
     void aReadOnlyRunPlansNothing() throws Exception {
         cpu.profile("");
         ui("--site", "lab", "--read-only");
-        Map<String, Object> plan = api("/api/plan", "{\"tool\":\"write\",\"arguments\":{\"cpu\":\"press\","
-                + "\"address\":\"counter\",\"values\":[\"1\"]}}");
-        assertThat(plan).doesNotContainKey("plan").containsEntry("code", 5L);
+        Map<String, Object> planned = job("write", "{\"cpu\":\"press\",\"address\":\"counter\",\"values\":[\"1\"]}");
+        assertThat(planned).containsEntry("plan", null).containsEntry("code", 5L);
         assertThat(cpu.counter()).isEqualTo(7);
     }
 
@@ -202,27 +294,26 @@ class UiTest {
     }
 
     @Test
-    void aDefectGivesTheStatus500AndTheServerGoesOn() throws Exception {
-        UiServer.Runner failing = new UiServer.Runner() {
-            @Override
-            public UiServer.Outcome run(List<String> args) {
-                throw new IllegalStateException("secret detail");
-            }
-
-            @Override
-            public UiServer.Outcome change(List<String> args, com.monindo.protocol.s7comm.cli.Confirmer c) {
-                throw new IllegalStateException("secret detail");
-            }
-        };
-        try (UiServer ui = UiServer.start(new java.net.InetSocketAddress("127.0.0.1", 0), failing,
-                new UiServer.Info(null, null, "1"), java.time.Clock.systemUTC(), line -> { })) {
+    void aDefectEndsItsOperationAndTheServerGoesOn() throws Exception {
+        List<String> trace = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (UiServer ui = UiServer.start(new InetSocketAddress("127.0.0.1", 0), (args, change, confirmer, stop, out, err) -> {
+            throw new IllegalStateException("secret detail");
+        }, UiSession.plain("1", dir), java.time.Clock.systemUTC(), trace::add)) {
             base = "http://127.0.0.1:" + ui.address().getPort();
             cookie = send(HttpRequest.newBuilder(ui.url())).headers().firstValue("Set-Cookie").orElseThrow()
                     .split(";")[0];
-            HttpResponse<String> r = post("/api/call", "{\"tool\":\"info\",\"arguments\":{\"cpu\":\"127.0.0.1\"}}");
-            assertThat(r.statusCode()).isEqualTo(500);
-            assertThat(r.body()).doesNotContain("secret");
+            Map<String, Object> j = job("info", "{\"cpu\":\"127.0.0.1\"}");
+            assertThat(j).containsEntry("code", 1L);
+            assertThat(j.toString()).contains("internal error").doesNotContain("secret");
+            assertThat(trace).anyMatch(l -> l.contains("secret detail"));
             assertThat(send(page("/api/info")).statusCode()).isEqualTo(200);
         }
+    }
+
+    @Test
+    void anAddressOfTheNetworkIsRefused() {
+        assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> UiServer.start(new InetSocketAddress("0.0.0.0", 0),
+                (args, change, confirmer, stop, out, err) -> 0, UiSession.plain("1", dir), java.time.Clock.systemUTC(),
+                l -> { }))).isInstanceOf(IllegalArgumentException.class);
     }
 }

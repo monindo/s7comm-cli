@@ -1,7 +1,7 @@
 # Read your first value
 
 Tutorial. You start a simulated CPU on your computer, read a value and change it. You need no real CPU. You need the `s7`
-command and two terminals.
+command and two terminals. The [README](../../README.md#get-it) shows how to get the command on Windows and on other systems.
 
 ## 1. Start the simulator
 
@@ -18,7 +18,7 @@ The command says that it serves on `127.0.0.1:1102`. It waits. Without `--allow-
 In the second terminal, run:
 
 ```bash
-s7 probe 127.0.0.1 --port 1102
+s7 slots 127.0.0.1 --port 1102
 ```
 
 The table shows that the slot 1 accepts a connection. The other commands take the slot 1 by default.

@@ -1,0 +1,22 @@
+{
+  "name": "Monindo",
+  "tool": "s7",
+  "protocol": "S7comm",
+  "purpose": "Workbench for SIMATIC S7 CPUs",
+  "web": "https://github.com/monindo/s7comm-cli",
+  "copyright": "Copyright (C) 2026 Arnaud Rolly",
+  "licence": "AGPL-3.0-only",
+  "notice": "SIMATIC, S7, STEP 7 and TIA Portal are trademarks of Siemens AG. This product is not affiliated with Siemens AG and is not endorsed by it.",
+  "themes": {
+    "light": {
+      "background": "#F4F5F7", "surface": "#FFFFFF", "on-background": "#1B1D21", "on-surface": "#1B1D21",
+      "primary": "#4350A8", "on-primary": "#FFFFFF", "secondary": "#5B606B", "on-secondary": "#FFFFFF",
+      "success": "#1E7A3C", "warning": "#8A5A00", "error": "#B3261E", "info": "#4350A8"
+    },
+    "dark": {
+      "background": "#15171A", "surface": "#1E2125", "on-background": "#E6E8EB", "on-surface": "#E6E8EB",
+      "primary": "#A9B4F4", "on-primary": "#15171A", "secondary": "#A3A8B3", "on-secondary": "#15171A",
+      "success": "#6FCF8A", "warning": "#F0B849", "error": "#FF8A80", "info": "#A9B4F4"
+    }
+  }
+}

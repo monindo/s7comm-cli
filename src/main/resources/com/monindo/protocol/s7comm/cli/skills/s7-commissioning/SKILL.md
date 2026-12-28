@@ -36,5 +36,5 @@ metadata:
 2. Run `s7 checkout plan.json --site plant --dry-run` and show the writes.
 3. After the approval, the human runs `s7 checkout plan.json --site plant --report report.md --junit report.xml`.
 4. A step writes the value before back, unless it says `"restore": false`. Look for `NOT BACK` in the report.
-5. If the command stopped before it wrote a value back, run `s7 undo --site plant --dry-run`. After the approval of the human,
+5. If the command stopped or lost the network before it wrote a value back, run `s7 undo --site plant --dry-run`. After the approval of the human,
    run `s7 undo --site plant`.

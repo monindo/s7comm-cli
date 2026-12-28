@@ -1,0 +1,47 @@
+{
+  "schema": "s7comm-cli/vendor/1",
+  "components": [
+    {
+      "name": "vue",
+      "version": "3.5.48",
+      "licence": "MIT",
+      "licenceFile": "MIT-vue.txt",
+      "source": "https://registry.npmjs.org/vue/-/vue-3.5.48.tgz",
+      "files": [
+        {
+          "file": "vendor/vue.runtime.global.prod.js",
+          "path": "package/dist/vue.runtime.global.prod.js",
+          "sha256": "b93c5446c81308ef57e527a3195987ab739e401ea11ce41217c71665f9c74b7a"
+        }
+      ]
+    },
+    {
+      "name": "vuetify",
+      "version": "4.4.2",
+      "licence": "MIT",
+      "licenceFile": "MIT-vuetify.txt",
+      "source": "https://registry.npmjs.org/vuetify/-/vuetify-4.4.2.tgz",
+      "files": [
+        {
+          "file": "vendor/vuetify.min.js",
+          "path": "package/dist/vuetify.min.js",
+          "sha256": "6dd738d0cfe96c7e13f0235680fa9fe638ff1df46d54d9a834c13c0139ce6cc5"
+        },
+        {
+          "file": "vendor/vuetify.min.css",
+          "path": "package/dist/vuetify.min.css",
+          "sha256": "d2c77e088e66f95fa48a5058e7c42a5745dab2b1dc8c47a47743072a7b4eb321"
+        }
+      ]
+    },
+    {
+      "name": "@mdi/js",
+      "version": "7.4.47",
+      "licence": "Apache-2.0",
+      "licenceFile": "Apache-2.0.txt",
+      "source": "https://registry.npmjs.org/@mdi/js/-/js-7.4.47.tgz",
+      "note": "Only the paths of the icons that the page uses, in icons.js.",
+      "files": []
+    }
+  ]
+}

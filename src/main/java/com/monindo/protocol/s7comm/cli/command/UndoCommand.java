@@ -18,7 +18,10 @@ import com.monindo.protocol.s7comm.client.plus.Symbol;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,22 +30,30 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 /**
- * {@code s7 undo}. A session of the audit trail holds one change, but a session of {@code s7 checkout} holds several: then
+ * {@code s7 undo}. A session of the audit trail holds one change, but a session of {@code s7 checkout} or {@code s7 probe-write} holds several: then
  * each address gets the value that it had before the first change, the last changed address first.
  */
-@Command(name = "undo", description = "Write back the values that a write or a checkout replaced: by default the last one. It "
-        + "refuses when the CPU holds another value now.")
+@Command(name = "undo", description = "Write back the values that a write, a checkout or a probe-write replaced: by default "
+        + "the last one. After a checkout or a probe-write that was stopped, it also takes a write without an answer. It refuses "
+        + "when the CPU holds another value now.")
 public final class UndoCommand extends BaseCommand {
 
-    private static final Set<Object> WRITES = Set.of("write", "plus write", "checkout");
+    private static final Set<Object> WRITES = Set.of("write", "plus write", "checkout", "probe-write");
+    /** The commands that write several times in one session. */
+    private static final Set<Object> SEVERAL = Set.of("checkout", "probe-write");
+    /** A key of this command only, never in the file. */
+    private static final String POSSIBLE = "possible values";
+    /** Whether the CPU can hold a part of a value. */
+    private static final String PART = "possible part";
 
     @Option(names = "--session", paramLabel = "ID", description = "The write, as s7 audit shows it. Default: the last write "
-            + "of a person that succeeded.")
+            + "of a person that succeeded, or the last checkout or probe-write that can have changed a value.")
     private String session;
 
     @Option(names = "--site", paramLabel = "PROFILE", description = "The site profile of the write. Also with S7_SITE in the "
@@ -68,38 +79,153 @@ public final class UndoCommand extends BaseCommand {
     private List<Map<String, Object>> lines() {
         List<Map<String, Object>> all = AuditTrail.read(gate.auditFile(console()));
         Object chosen = session;
+        Object nothing = null; // The newest session of several writes that left no change.
+        Set<Object> seen = new HashSet<>();
+        Map<Object, List<Map<String, Object>>> sessions = new HashMap<>();
+        all.forEach(l -> sessions.computeIfAbsent(l.get("session"), k -> new ArrayList<>()).add(l));
         for (int i = all.size() - 1; i >= 0 && chosen == null; i--) {
             Map<String, Object> l = all.get(i);
-            if (WRITES.contains(l.get("command")) && "done".equals(l.get("result")) && !"mcp".equals(l.get("via"))) {
-                chosen = l.get("session");
+            if (!WRITES.contains(l.get("command")) || "mcp".equals(l.get("via"))) {
+                continue;
+            }
+            if (!SEVERAL.contains(l.get("command"))) {
+                chosen = "done".equals(l.get("result")) ? l.get("session") : null;
+            } else if (seen.add(l.get("session"))) {
+                chosen = left(sessions.get(l.get("session"))).isEmpty() ? null : l.get("session");
+                nothing = nothing == null ? l.get("session") : nothing;
             }
         }
+        chosen = chosen == null ? nothing : chosen;
         if (chosen == null) {
             throw usage("the audit trail has no write to undo");
         }
-        Object id = chosen;
-        List<Map<String, Object>> found = all.stream().filter(l -> id.equals(l.get("session"))).toList();
+        List<Map<String, Object>> found = sessions.getOrDefault(chosen, List.of());
         if (found.isEmpty()) {
             throw usage("the audit trail has no session " + Text.oneLine(session));
         }
         Map<String, Object> last = found.get(found.size() - 1);
-        if (!"checkout".equals(last.get("command"))) {
+        if (!SEVERAL.contains(last.get("command"))) {
             return List.of(last);
         }
-        Map<List<Object>, Map<String, Object>> points = new LinkedHashMap<>();
+        return left(found);
+    }
+
+    /** What a session of several writes can have left in the CPU, the last changed address or variable first. */
+    private static List<Map<String, Object>> left(List<Map<String, Object>> found) {
+        Map<List<Object>, Point> points = new LinkedHashMap<>();
         for (Map<String, Object> l : found) {
-            if ("done".equals(l.get("result"))) {
-                List<Object> key = Arrays.asList(l.get("host"), l.get("address"), l.get("variable"));
-                Map<String, Object> first = points.remove(key);
-                Map<String, Object> net = new LinkedHashMap<>(l);
-                if (first != null) {
-                    net.put("before", first.get("before"));
-                }
-                points.put(key, net);
+            if (l.get("before") != null && l.get("value") != null) {
+                Point p = points.remove(key(l));
+                p = p == null ? new Point() : p;
+                p.add(l);
+                points.put(key(l), p);
             }
         }
-        points.values().removeIf(l -> Objects.equals(l.get("before"), l.get("value")));
-        return List.copyOf(new ArrayList<>(points.values()).reversed());
+        points.values().forEach(Point::end);
+        return new ArrayList<>(points.values()).reversed().stream().filter(Point::changed).map(Point::line).toList();
+    }
+
+    private static List<Object> key(Map<String, Object> line) {
+        return Arrays.asList(line.get("host"), line.get("address"), line.get("variable"));
+    }
+
+    /**
+     * What a session can have left at one address or variable. The value that goes back is the one before the first write that can have
+     * changed the CPU, whatever the CPU held later: a program can limit a value, and another write can share its octets. If somebody else
+     * wrote after the last write, the CPU holds no value of the session, and undo refuses.
+     */
+    private static final class Point {
+        private Map<String, Object> line;
+        private Object before;
+        /** The last value that the CPU confirmed, if there is one. */
+        private Object confirmed;
+        /** Values that the CPU can have taken without an answer, or can take later. */
+        private final Set<Object> late = new LinkedHashSet<>();
+        /** A line "asked" whose result is not known yet. */
+        private Map<String, Object> asked;
+
+        void add(Map<String, Object> l) {
+            if ("asked".equals(l.get("result"))) {
+                end();
+                asked = l;
+                return;
+            }
+            asked = null; // This line is its result.
+            if ("done".equals(l.get("result"))) {
+                sent(l);
+                confirmed = l.get("value");
+            } else if (Boolean.TRUE.equals(l.get("unknown"))) {
+                sent(l);
+                late.add(l.get("value"));
+            } // Else the CPU refused, and nothing changed.
+        }
+
+        /** Without a result, the CPU can have the value: the process ended, or the audit trail could not be written. */
+        void end() {
+            if (asked != null) {
+                sent(asked);
+                late.add(asked.get("value"));
+                asked = null;
+            }
+        }
+
+        private void sent(Map<String, Object> l) {
+            if (line == null) {
+                line = new LinkedHashMap<>(l);
+                before = l.get("before");
+            } else if (!classic(line) && classic(l)) {
+                line.put("connection", l.get("connection")); // Undo reads and writes an address over S7comm.
+            }
+            late.remove(l.get("before")); // The CPU took it: it does not come later.
+        }
+
+        private static boolean classic(Map<String, Object> l) {
+            return l.get("connection") instanceof Map<?, ?> c && c.get("tsaps") != null;
+        }
+
+        private List<Object> possible() {
+            return Stream.concat(Stream.ofNullable(confirmed), late.stream()).filter(v -> !Objects.equals(v, before)).distinct()
+                    .toList();
+        }
+
+        boolean changed() {
+            return !possible().isEmpty();
+        }
+
+        /** The line that takes everything back, with each value that the CPU can hold. */
+        Map<String, Object> line() {
+            line.put("before", before);
+            line.put("value", possible().get(0));
+            line.put("result", "done");
+            line.put(POSSIBLE, possible());
+            line.put(PART, !late.isEmpty());
+            return line;
+        }
+    }
+
+    /**
+     * Whether a long value is there in part: the elements up to one of them come from one value, and the others from the other value.
+     * The client writes them in this order.
+     */
+    private static boolean part(S7Value now, S7Value before, S7Value sent) {
+        return starts(now, before, sent) || starts(now, sent, before);
+    }
+
+    private static boolean starts(S7Value now, S7Value first, S7Value rest) {
+        int n = now.count();
+        if (first.count() != n || rest.count() != n) {
+            return false;
+        }
+        int i = 0;
+        while (i < n && now.elements().get(i).equals(first.elements().get(i))) {
+            i++;
+        }
+        return now.elements().subList(i, n).equals(rest.elements().subList(i, n));
+    }
+
+    /** A value of several messages is in the trail of probe-write only if the user permitted them. */
+    private static boolean split(Map<String, Object> line) {
+        return "probe-write".equals(line.get("command"));
     }
 
     /** The CPU of the line, with the connection of that time: the profile can have changed since. */
@@ -163,10 +289,13 @@ public final class UndoCommand extends BaseCommand {
     }
 
     private Integer address(Map<String, Object> line, Target target) {
+        if (target.plus() != null) {
+            throw usage("the audit trail has no connection of S7comm for " + Text.oneLine(AuditTrail.text(line, "address")));
+        }
         S7Address address = S7Address.parse(AuditTrail.text(line, "address"));
         S7Value before = Snapshot.Entry.typed(address, line.get("before"));
-        S7Value sent = Snapshot.Entry.typed(address, line.get("value"));
-        try (S7Client client = target.builder().build()) {
+        List<S7Value> sent = sent(line).map(v -> Snapshot.Entry.typed(address, v)).toList();
+        try (S7Client client = target.builder().allowSplitWrites(split(line)).build()) {
             S7Value now = CpuTarget.await(client.read(address));
             return back(line, target, new Back("address", address.toString(), address.count(), now, before, sent,
                     new SafetyGate.Change(question(address.toString(), address.count(), before, now), address, null,
@@ -186,7 +315,7 @@ public final class UndoCommand extends BaseCommand {
                             + " of the type of the write now. Nothing was sent."));
             Snapshot.Variable v = new Snapshot.Variable(s.name(), s.type(), s.count());
             S7Value before = Snapshot.Entry.typed(v, line.get("before"));
-            S7Value sent = Snapshot.Entry.typed(v, line.get("value"));
+            List<S7Value> sent = sent(line).map(x -> Snapshot.Entry.typed(v, x)).toList();
             S7Value now = CpuTarget.await(client.read(s.name()));
             return back(line, target, new Back("variable", s.name(), s.count(), now, before, sent,
                     new SafetyGate.Change(question(s.name(), s.count(), before, now), null, s,
@@ -201,8 +330,13 @@ public final class UndoCommand extends BaseCommand {
     }
 
     /** What goes back, and how. */
-    private record Back(String key, String what, int count, S7Value now, S7Value before, S7Value sent,
+    private record Back(String key, String what, int count, S7Value now, S7Value before, List<S7Value> sent,
             SafetyGate.Change change, Supplier<CompletionStage<Void>> request) {
+    }
+
+    /** The values that the CPU can hold after the write. */
+    private static Stream<?> sent(Map<String, Object> line) {
+        return line.get(POSSIBLE) instanceof List<?> l ? l.stream() : Stream.of(line.get("value"));
     }
 
     private Integer back(Map<String, Object> line, Target target, Back b) {
@@ -210,7 +344,8 @@ public final class UndoCommand extends BaseCommand {
             console().note().accept("the CPU holds the value before the write already. Nothing was sent.");
             return ExitCode.SUCCESS.code();
         }
-        if (!b.now().equals(b.sent())) {
+        if (!b.sent().contains(b.now()) && !(Boolean.TRUE.equals(line.get(PART))
+                && b.sent().stream().anyMatch(v -> part(b.now(), b.before(), v)))) {
             throw new CliException(ExitCode.REFUSED, "refused: " + Text.oneLine(b.what()) + " holds " + Text.oneLine(
                     ValueText.text(b.count(), b.now())) + " now, not the value of the write. Nothing was sent.");
         }

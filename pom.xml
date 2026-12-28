@@ -4,7 +4,7 @@
 
     <groupId>com.monindo.protocol</groupId>
     <artifactId>s7comm-cli</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
     <packaging>jar</packaging>
 
     <name>s7comm-cli</name>
@@ -31,7 +31,7 @@
         <connection>scm:git:https://github.com/monindo/s7comm-cli.git</connection>
         <developerConnection>scm:git:https://github.com/monindo/s7comm-cli.git</developerConnection>
         <url>https://github.com/monindo/s7comm-cli</url>
-        <tag>v0.2.0</tag>
+        <tag>v0.2.1</tag>
     </scm>
 
     <properties>
@@ -40,16 +40,16 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <!-- Reproducible builds: fixed entry timestamps in every jar, the self-contained jar included. -->
-        <project.build.outputTimestamp>2026-12-25T12:38:38Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-28T07:32:43Z</project.build.outputTimestamp>
 
         <!-- A command that starts the CLI (for example "java -jar target/s7comm-cli-X.Y.Z-all.jar" or "target/s7"):
              BinaryTest runs it as a process. Empty: BinaryTest is skipped. -->
         <s7comm.cli.command />
 
         <!-- The libraries (build order: s7comm-common, s7comm-client, s7comm-server, then this repository). -->
-        <s7comm-common.version>0.2.0</s7comm-common.version>
-        <s7comm-client.version>0.2.0</s7comm-client.version>
-        <s7comm-server.version>0.2.0</s7comm-server.version>
+        <s7comm-common.version>0.2.1</s7comm-common.version>
+        <s7comm-client.version>0.2.1</s7comm-client.version>
+        <s7comm-server.version>0.2.1</s7comm-server.version>
         <!-- Knowledge base, as in the libraries. The tests of the CLI read none of it. -->
         <s7comm.kb.dir>${project.basedir}/../s7comm-specs/knowledge-base</s7comm.kb.dir>
         <s7comm.kb.optional>false</s7comm.kb.optional>

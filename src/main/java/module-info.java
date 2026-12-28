@@ -3,6 +3,7 @@ module com.monindo.protocol.s7comm.cli {
     requires com.monindo.protocol.s7comm.client;
     requires com.monindo.protocol.s7comm.server;
     requires info.picocli;
+    requires java.logging;
     requires java.net.http;
     requires jdk.httpserver;
     requires jdk.unsupported;

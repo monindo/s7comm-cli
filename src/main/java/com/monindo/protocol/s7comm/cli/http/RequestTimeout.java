@@ -1,8 +1,8 @@
 package com.monindo.protocol.s7comm.cli.http;
 
 /**
- * The longest time that a client of the HTTP servers of the command may take to send one request. They answer
- * with one thread: without this bound, one client that stops in the middle of its request blocks every other one.
+ * The longest time that a client of the HTTP servers of the command may take to send one request. They have
+ * few threads: without this bound, some clients that stop in the middle of a request block every other one.
  * The time of the answer has no bound, because a command of the page can run for minutes.
  */
 public final class RequestTimeout {

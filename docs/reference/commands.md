@@ -27,7 +27,7 @@ options with `--live`. An option replaces the setting of the site profile.
 
 ## Options of the commands that can change a CPU
 
-For `write`, `clock`, `cpu`, `undo`, `checkout`, `plus write` and `plus cpu`:
+For `write`, `clock`, `cpu`, `undo`, `checkout`, `probe-write`, `plus write` and `plus cpu`:
 
 | Option | Meaning |
 |---|---|
@@ -41,7 +41,45 @@ sends nothing. See [Audit trail](output.md#audit-trail).
 
 ## probe
 
-`s7 probe HOST` opens one connection for each slot, and shows what the CPU grants. `--max-slot` is the last slot to try, 4 by
+`s7 probe HOST [ADDRESS...]` checks everything that reads, over S7comm and S7comm-plus, and writes a report. It changes no value and no
+configuration. See [Check a real CPU](../how-to/check-a-device.md).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--address` | None | The same as an address after the host. Can be repeated |
+| `--name` | At most 20 variables that the command chooses | A variable to read over S7comm-plus. Can be repeated |
+| `--no-subscribe` | Off | Leave out the subscriptions |
+| `--classic-password` | Off | Also check the password of S7comm. **Everybody on the network can read it** |
+| `--file` | `probe-<date>-<id>.json` | The file of the report |
+
+`--certificate`, `--user`, `--weakest-security` and `--public-key` are those of `plus`. Without `--slot`, `--tsaps` or a setting of the site
+profile, the command searches the slot. The exit code is 6 when a check is `fail` or `no-answer`. It is 3 when the CPU cannot be reached,
+and there is no file then. When the file cannot be written, the results are on the standard output only, and the exit code is 1.
+
+## probe-write
+
+`s7 probe-write HOST` checks the writes, and puts the values before back. **Danger:** use it on a test bench only. Without a target, it lists
+variables and writes nothing. It has the options of the commands that change a CPU, and those of `plus` that `probe` has.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--address` | None | An address of a data block or of the markers. Can be repeated |
+| `--name` | None | A variable. Can be repeated |
+| `--split-writes` | Off | Also write values that need several messages |
+| `--file` | `probe-write-<date>-<id>.json` | The file of the report |
+| `--set-clock` | Off | Set the clock to the time that it has |
+| `--stop` | Off | Stop the program of the CPU, then start it again |
+| `--warm-restart` | Off | Restart the program, over S7comm |
+| `--cold-restart` | Off | Restart the program with its initial data. **This deletes the retentive data for good** |
+| `--confirm-set-clock`, `--confirm-stop`, `--confirm-warm-restart`, `--confirm-cold-restart` | Off | Confirm the action without a question. `--yes` is not enough |
+
+The exit code is 6 when a check is `fail` or `no-answer`, or when a value is not back or can still change. It is 1 when a line of the audit trail or the
+file of the report cannot be written. Over S7comm, the command leaves out a data block that the CPU does not call an
+ordinary one.
+
+## slots
+
+`s7 slots HOST` opens one connection for each slot, and shows what the CPU grants. `--max-slot` is the last slot to try, 4 by
 default.
 
 ## info
@@ -51,6 +89,9 @@ default.
 ## read
 
 `s7 read HOST ADDRESS...` reads one address or more. An array gives a list.
+
+In JSON, a value that the CPU refuses has `error`. It also has `hints`, the likely causes, when the command knows some.
+`watch` and `plus read` do the same.
 
 ## write
 
@@ -107,7 +148,8 @@ snapshot. `#3` after a name is the element 3 of an array; the first one is `#0`.
 ## undo
 
 `s7 undo` writes back the value that the last write replaced. It uses the audit trail. It refuses when the CPU holds another value
-now. After a `checkout`, it takes back each value that the plan left changed. The exit code is 6 when it refuses some of them. `--session` takes another write, as `s7 audit` shows it. It is necessary for the write of an agent. Give the same `--site` as for the
+now. After a `checkout` or a `probe-write`, it takes back each value that the run left changed. It also takes a write without an answer, and
+reads the CPU first. The exit code is 6 when it refuses some of them. `--session` takes another write, as `s7 audit` shows it. It is necessary for the write of an agent. Give the same `--site` as for the
 write. It also takes a `plus write` back, with the certificate and the user of that write. A CPU with a password needs
 `S7_PASSWORD`.
 
@@ -171,6 +213,22 @@ See [Site profiles](site-profiles.md).
 | `--port` | A free one | TCP port of the page, on 127.0.0.1 |
 | `--read-only` | Off | Refuse every change |
 | `--for` | 24h | Longest time |
+| `--cpu-port` | None | The TCP port of HOST. Default: 102 |
+| `--rack` | None | The rack of HOST. Default: 0 |
+| `--slot` | None | The slot of HOST. Default: 1 |
+| `--type` | None | The kind of connection of HOST: pg, op or basic. Default: pg |
+| `--tsaps` | None | The two TSAPs of HOST, for example 03.00,02.00 |
+| `--certificate` | None | The SHA-256 of the certificate of HOST. Without it, the page shows the certificate and asks |
+| `--user` | None | The user, if HOST has user names. The password is in S7_PASSWORD in the environment, never in the page |
+| `--weakest-security` | None | The weakest protection to accept for HOST: tls, session-key or none. Default: tls. Everybody on the network can read a session without TLS |
+| `--public-key` | None | The public key of HOST, if it has no TLS |
+| `--ca` | None | A PEM file with the certificate authority of the project. The page can use it for each CPU, in place of a certificate |
+| `--timeout` | None | The time to wait for an answer of any CPU. Default: 3s, or 5s by name |
+| `--anomaly-reports` | None | Show a report, without values and addresses, when a CPU answers against the protocol |
+| `--audit-file` | None | The audit trail. Also with S7_AUDIT_FILE in the environment. Default: audit.jsonl in the state directory |
+| `--serve-config` | None | A configuration of s7 serve that the page may run. Can be repeated. The page runs no other one |
+
+With a `HOST`, the page starts with this CPU. The options of a connection are for it.
 
 ## mcp
 

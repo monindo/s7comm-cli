@@ -5,19 +5,20 @@ import com.monindo.protocol.s7comm.S7Value;
 import com.monindo.protocol.s7comm.cli.CliException;
 import com.monindo.protocol.s7comm.cli.Console;
 import com.monindo.protocol.s7comm.cli.ExitCode;
+import com.monindo.protocol.s7comm.cli.Stop;
 import com.monindo.protocol.s7comm.cli.ValueText;
 import com.monindo.protocol.s7comm.cli.config.SecureFiles;
 import com.monindo.protocol.s7comm.cli.output.Table;
 import com.monindo.protocol.s7comm.cli.output.Text;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
@@ -28,7 +29,8 @@ import picocli.CommandLine.Parameters;
         + "before back. It asks once for all writes of the plan.")
 public final class CheckoutCommand extends BaseCommand {
 
-    private static final long POLL_MS = 100;
+    private static final Duration POLL = Duration.ofMillis(100);
+    private static final String STOPPED = "the run was stopped";
 
     @Parameters(index = "0", paramLabel = "PLAN", description = "The JSON file of the plan.")
     private Path file;
@@ -94,7 +96,7 @@ public final class CheckoutCommand extends BaseCommand {
         return true;
     }
 
-    private static Outcome compare(Ready r, long start) {
+    private static Outcome compare(Ready r, long start, Stop stop) {
         long end = System.nanoTime() + r.step().within().toNanos();
         while (true) {
             S7Value value = r.read().read();
@@ -103,11 +105,8 @@ public final class CheckoutCommand extends BaseCommand {
                 return new Outcome(r.step().name(), ok, false, Text.oneLine(r.read().label() + " is "
                         + ValueText.text(r.read().count(), value)), seconds(start));
             }
-            try {
-                TimeUnit.MILLISECONDS.sleep(POLL_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return new Outcome(r.step().name(), false, true, "interrupted", seconds(start));
+            if (stop.pause(POLL)) {
+                return new Outcome(r.step().name(), false, true, STOPPED, seconds(start));
             }
         }
     }
@@ -120,14 +119,17 @@ public final class CheckoutCommand extends BaseCommand {
         gate.send(console(), "checkout", p.target(), p.change(before, value), () -> p.write(value));
     }
 
-    private Outcome run(Ready r) {
+    private Outcome run(Ready r, Stop stop) {
         long start = System.nanoTime();
         String name = r.step().name();
+        if (stop.requested()) {
+            return new Outcome(name, false, true, "not run: " + STOPPED, 0);
+        }
         if (r.failure() != null) {
             return new Outcome(name, false, true, r.failure(), 0);
         }
         if (r.write() == null) {
-            return attempt(r, start);
+            return attempt(r, start, stop);
         }
         S7Value before;
         Outcome result;
@@ -138,7 +140,7 @@ public final class CheckoutCommand extends BaseCommand {
         }
         try {
             send(r.write(), before, r.value());
-            result = r.step().conditional() ? attempt(r, start) : new Outcome(name, true, false, "written "
+            result = r.step().conditional() ? attempt(r, start, stop) : new Outcome(name, true, false, "written "
                     + ValueText.text(r.write().count(), r.value()), seconds(start));
         } catch (S7Exception e) {
             result = new Outcome(name, false, true, Text.oneLine(e.getMessage()), seconds(start));
@@ -146,9 +148,9 @@ public final class CheckoutCommand extends BaseCommand {
         return r.step().restore() ? restore(r, before, result, start) : result;
     }
 
-    private static Outcome attempt(Ready r, long start) {
+    private static Outcome attempt(Ready r, long start, Stop stop) {
         try {
-            return compare(r, start);
+            return compare(r, start, stop);
         } catch (S7Exception e) {
             return new Outcome(r.step().name(), false, true, Text.oneLine(e.getMessage()), seconds(start));
         }
@@ -176,14 +178,17 @@ public final class CheckoutCommand extends BaseCommand {
         SnapshotCommand.absent(junit);
         Instant started = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         List<Outcome> outcomes = new ArrayList<>();
-        try (Connections all = new Connections(console(), options, program.unchecked())) {
+        // After Ctrl+C, the step that runs puts the value before back, and no other step starts.
+        try (Connections all = new Connections(console(), options, program.unchecked());
+                Stop stop = new Stop(console(), Duration.ofMinutes(1), "stopping: putting the value before back")) {
             List<Ready> steps = plan.steps().stream().map(s -> prepare(all, s)).toList();
             List<SafetyGate.Planned> writes = steps.stream().filter(r -> r.write() != null)
                     .map(r -> new SafetyGate.Planned(r.write().target(), r.write().change(r.before(), r.value()))).toList();
             if (!writes.isEmpty() && !gate.confirm(console(), writes)) {
                 return ExitCode.SUCCESS.code();
             }
-            steps.forEach(r -> outcomes.add(run(r)));
+            stop.hold();
+            steps.forEach(r -> outcomes.add(run(r, stop)));
         }
         int failed = (int) outcomes.stream().filter(o -> !o.passed()).count();
         Table table = new Table("STEP", "RESULT", "DETAIL");

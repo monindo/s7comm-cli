@@ -1,157 +1,139 @@
 package com.monindo.protocol.s7comm.cli.ui;
 
+import com.monindo.protocol.s7comm.cli.Confirmer;
+import com.monindo.protocol.s7comm.cli.StopSignal;
+import com.monindo.protocol.s7comm.cli.http.RequestTimeout;
 import com.monindo.protocol.s7comm.cli.json.Json;
 import com.monindo.protocol.s7comm.cli.json.JsonException;
 import com.monindo.protocol.s7comm.cli.json.JsonReader;
-import com.monindo.protocol.s7comm.cli.mcp.McpTools;
-import com.monindo.protocol.s7comm.cli.http.RequestTimeout;
 import com.monindo.protocol.s7comm.cli.output.Text;
-import com.monindo.protocol.s7comm.cli.Confirmer;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintWriter;
 import java.net.Inet6Address;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * The HTTP server of {@code s7 ui}: the page of the explorer and its API, on a loopback address only.
+ * The HTTP server of {@code s7 ui}: the page and its API, on a loopback address only.
  *
  * <p>Each request needs the session cookie, which the address with the token of the start sets. The server refuses a
- * request whose {@code Host} is not its own address (DNS rebinding), and an API request whose {@code Origin} is not
- * its own (cross-site requests). Each API request runs one command of the CLI, as a tool of the MCP server does: the
- * read tools with {@code --read-only}; a write in two steps, a plan that the person confirms in the page, then the
- * send of that plan only. One request runs at a time. Thread-safe.
+ * request whose {@code Host} is not its own address (DNS rebinding), a request that another site or another port starts, and a
+ * POST whose {@code Origin} is not its own. The page names an operation of {@link Operations} and its arguments, and
+ * {@link Jobs} runs the command: an operation that reads with the read-only lock on; a write in two steps, a plan that the
+ * person confirms in the page, then the send of that plan only. Thread-safe.
  */
 public final class UiServer implements AutoCloseable {
 
-    /** The tools of the page that only read. */
-    public static final Set<String> READ_TOOLS = Set.of("list_cpus", "info", "read", "blocks", "probe",
-            "session_info", "list_variables", "read_variables");
     /** The most octets of the body of a request. */
     public static final int MAX_BODY = 64 * 1024;
-    /** The most plans that wait for the confirmation of the person. */
-    public static final int MAX_PLANS = 16;
-    /** The longest time that the stop waits for the request that runs, in seconds. */
+    /** The longest time that the stop waits for a change that is being sent, in seconds. */
     static final int STOP_WAIT_SECONDS = 10;
-    /** How long a plan stays valid. */
-    public static final Duration PLAN_TTL = Duration.ofMinutes(5);
-    /** The name of the session cookie. */
-    public static final String COOKIE = "s7-ui";
+    /** The longest wait of a request for events. */
+    static final Duration FOLLOW = Duration.ofSeconds(20);
+    /** The most requests for events at one time. The other threads answer the other requests. */
+    static final int MAX_FOLLOWERS = 12;
+    private static final int THREADS = 16;
+    private static final String COOKIE = "s7-ui-";
 
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'%s; img-src 'self'; "
             + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-    private static final JsonReader.Limits LARGE = new JsonReader.Limits(64 << 20, 64, 20_000_000, 1 << 20);
-    private static final Map<String, String[]> FILES = Map.of(
-            "/", new String[] {"index.html", "text/html; charset=utf-8"},
-            "/app.js", new String[] {"app.js", "text/javascript; charset=utf-8"},
-            "/app.css", new String[] {"app.css", "text/css; charset=utf-8"});
+    private static final Pattern RESULT = Pattern.compile("/api/jobs/([0-9a-f]{32})/result");
+    private static final Pattern LOG = Pattern.compile("/api/jobs/([0-9a-f]{32})/log");
+    private static final Pattern FILE = Pattern.compile("/api/files/([0-9a-f]{32})");
+    private static final Pattern NAME = Pattern.compile("name=([A-Za-z0-9._%-]{1,600})");
+    private static final Pattern AFTER = Pattern.compile("after=([0-9]{1,18})");
+    private static final String HTML = "text/html; charset=utf-8";
+    private static final String JSON = "application/json; charset=utf-8";
 
     /** Runs one command of the CLI. */
+    @FunctionalInterface
     public interface Runner {
 
         /**
-         * Runs a command that reads.
+         * Runs a command.
          *
-         * @param args the words of the command and its arguments
-         * @return what the command wrote, and its exit code
+         * @param args      the words of the command and its arguments
+         * @param change    whether it can change a CPU. Without it, every change is refused
+         * @param confirmer the answer to its question
+         * @param stop      asks the command to stop
+         * @param out       takes its standard output
+         * @param err       takes its error output
+         * @return its exit code
          */
-        Outcome run(List<String> args);
+        int run(List<String> args, boolean change, Confirmer confirmer, StopSignal stop, PrintWriter out, PrintWriter err);
 
         /**
-         * Runs a command that changes a CPU, with the confirmation of the page.
+         * Runs a command, and gives the likely causes of its failure. A runner that knows none leaves this method as it is.
          *
-         * @param args the words of the command and its arguments
-         * @param confirmer the answer to the confirmation of the change
-         * @return what the command wrote, and its exit code
+         * @param args      the words of the command and its arguments
+         * @param change    whether it can change a CPU. Without it, every change is refused
+         * @param confirmer the answer to its question
+         * @param stop      asks the command to stop
+         * @param out       takes its standard output
+         * @param err       takes its error output
+         * @param causes    takes the names of the likely causes of a failure
+         * @return its exit code
          */
-        Outcome change(List<String> args, Confirmer confirmer);
-    }
-
-    /**
-     * What a command gave.
-     *
-     * @param code the exit code
-     * @param out the standard output
-     * @param err the error output
-     */
-    public record Outcome(int code, String out, String err) {
-    }
-
-    /**
-     * What the page shows of the run.
-     *
-     * @param site the site profile, or {@code null}
-     * @param readOnly why the changes are refused, or {@code null} when they are allowed
-     * @param version the version of the CLI
-     */
-    public record Info(String site, String readOnly, String version) {
-    }
-
-    private record Plan(String tool, McpTools.Call call, String question, Instant expires) {
+        default int run(List<String> args, boolean change, Confirmer confirmer, StopSignal stop, PrintWriter out, PrintWriter err,
+                Consumer<List<String>> causes) {
+            return run(args, change, confirmer, stop, out, err);
+        }
     }
 
     private final HttpServer http;
     private final ExecutorService executor;
-    private final Runner runner;
-    private final Info info;
-    private final Clock clock;
+    private final Jobs jobs;
+    private final Assets assets;
+    private final UiSession session;
+    private final SessionFiles files;
     private final Consumer<String> trace;
-    private final String token;
+    private final String token = HexFormat.of().formatHex(random(32));
+    private final String cookie;
     private final String self;
     private final Set<String> hosts;
     private final Set<String> origins;
-    private final Map<String, byte[]> content = new LinkedHashMap<>();
-    private final Map<String, Plan> plans = new ConcurrentHashMap<>();
+    private final Semaphore followers = new Semaphore(MAX_FOLLOWERS);
 
-    private UiServer(HttpServer http, ExecutorService executor, Runner runner, Info info, Clock clock,
-            Consumer<String> trace) throws IOException {
+    private UiServer(HttpServer http, ExecutorService executor, Assets assets, Jobs jobs, UiSession session,
+            SessionFiles files, Consumer<String> trace) {
         this.http = http;
         this.executor = executor;
-        this.runner = runner;
-        this.info = info;
-        this.clock = clock;
+        this.assets = assets;
+        this.jobs = jobs;
+        this.session = session;
+        this.files = files;
         this.trace = trace;
-        byte[] t = new byte[32];
-        RANDOM.nextBytes(t);
-        this.token = HexFormat.of().formatHex(t);
         int port = http.getAddress().getPort();
+        // A browser gives a cookie to every port of a host: the name keeps two pages apart.
+        this.cookie = COOKIE + port;
         this.self = http.getAddress().getAddress() instanceof Inet6Address
                 ? "[" + http.getAddress().getAddress().getHostAddress() + "]"
                 : http.getAddress().getAddress().getHostAddress();
         this.hosts = Set.of(self + ":" + port, "localhost:" + port);
         this.origins = Set.of("http://" + self + ":" + port, "http://localhost:" + port);
-        for (String[] f : FILES.values()) {
-            try (InputStream in = UiServer.class.getResourceAsStream(f[0])) {
-                if (in == null) {
-                    throw new IOException("the file " + f[0] + " of the page is missing from the jar");
-                }
-                content.put(f[0], in.readAllBytes());
-            }
-        }
     }
 
     /**
@@ -159,32 +141,29 @@ public final class UiServer implements AutoCloseable {
      *
      * @param listen a loopback address and a TCP port, 0 for a free port
      * @param runner runs the commands
-     * @param info what the page shows of the run
+     * @param session what the start fixed for every operation
      * @param clock the clock of the plans
      * @param trace the trace lines
      * @return the server, which runs
      * @throws IOException if the port cannot be opened
      * @throws IllegalArgumentException if the address is not a loopback address
      */
-    public static UiServer start(InetSocketAddress listen, Runner runner, Info info, Clock clock,
-            Consumer<String> trace) throws IOException {
+    public static UiServer start(InetSocketAddress listen, Runner runner, UiSession session, Clock clock, Consumer<String> trace)
+            throws IOException {
         if (!listen.getAddress().isLoopbackAddress()) {
-            throw new IllegalArgumentException("the explorer listens on a loopback address only");
+            throw new IllegalArgumentException("the page listens on a loopback address only");
         }
         RequestTimeout.apply();
+        Assets assets = new Assets();
+        SessionFiles files = new SessionFiles(session.state(), Jobs::random);
         HttpServer http = HttpServer.create(listen, 16);
-        ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+        ExecutorService executor = Executors.newFixedThreadPool(THREADS, r -> {
             Thread th = new Thread(r, "s7-ui");
             th.setDaemon(true);
             return th;
         });
-        UiServer server;
-        try {
-            server = new UiServer(http, executor, runner, info, clock, trace);
-        } catch (IOException e) {
-            executor.shutdownNow();
-            throw e;
-        }
+        UiServer server = new UiServer(http, executor, assets, new Jobs(runner, session, files, clock, trace), session, files,
+                trace);
         http.createContext("/", server::handle);
         http.setExecutor(executor);
         http.start();
@@ -202,22 +181,18 @@ public final class UiServer implements AutoCloseable {
     }
 
     /**
-     * Stops the server: it stops to accept requests, and lets the request that runs end, for
-     * {@value #STOP_WAIT_SECONDS} s at most, so that a confirmed change is sent and written to the audit trail in
-     * full. Then it interrupts the request.
+     * Stops the server and its jobs. A change that is being sent gets {@value #STOP_WAIT_SECONDS} s to end, so that its result
+     * comes to the audit trail; a command that puts values back gets the time that it asks for. The files of the run are deleted.
      */
     @Override
     public void close() {
         http.stop(0);
-        executor.shutdown();
+        jobs.close();
+        executor.shutdownNow();
         try {
-            if (!executor.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-                trace.accept("ui: a request did not end in " + STOP_WAIT_SECONDS + " s: interrupted");
-            }
-        } catch (InterruptedException e) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
+            files.close();
+        } catch (IOException e) {
+            trace.accept("ui: the files of this run are not deleted: " + Text.oneLine(String.valueOf(e.getMessage())));
         }
     }
 
@@ -235,7 +210,7 @@ public final class UiServer implements AutoCloseable {
 
     private void answer(HttpExchange ex) throws IOException {
         Headers h = ex.getResponseHeaders();
-        h.set("Content-Security-Policy", CSP);
+        h.set("Content-Security-Policy", CSP.formatted(""));
         h.set("X-Content-Type-Options", "nosniff");
         h.set("X-Frame-Options", "DENY");
         h.set("Referrer-Policy", "no-referrer");
@@ -255,12 +230,22 @@ public final class UiServer implements AutoCloseable {
                 text(ex, 401, "The token is not valid. Open the address that s7 ui printed.");
                 return;
             }
-            h.set("Set-Cookie", COOKIE + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+            h.set("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
             h.set("Location", "/");
             ex.sendResponseHeaders(303, -1);
             return;
         }
+        String site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
+        if (site != null && !site.equals("same-origin") && !site.equals("none")) {
+            text(ex, 403, "Requests of another site or of another port are refused.");
+            return;
+        }
         if (!authenticated(ex)) {
+            if (method.equals("GET") && path.equals("/")) {
+                String nonce = nonce(h);
+                send(ex, 401, HTML, assets.refused(nonce));
+                return;
+            }
             text(ex, 401, "Open the address that s7 ui printed: it holds the token of the session.");
             return;
         }
@@ -274,30 +259,124 @@ public final class UiServer implements AutoCloseable {
         }
     }
 
+    /** Permits the style elements with a new random nonce, for this answer only. */
+    private static String nonce(Headers h) {
+        String nonce = HexFormat.of().formatHex(random(16));
+        h.set("Content-Security-Policy", CSP.formatted(" 'nonce-" + nonce + "'"));
+        return nonce;
+    }
+
     private void get(HttpExchange ex, String path, String query) throws IOException {
-        String[] f = FILES.get(path);
-        if (f != null && query == null) {
-            send(ex, 200, f[1], content.get(f[0]));
-        } else if (path.equals("/api/info")) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("site", info.site());
-            m.put("readOnly", info.readOnly());
-            m.put("version", info.version());
-            json(ex, 200, m);
-        } else {
-            text(ex, 404, "Not found.");
+        if (path.equals("/api/events")) {
+            follow(ex, query);
+            return;
         }
+        Matcher result = RESULT.matcher(path);
+        Matcher log = LOG.matcher(path);
+        Matcher file = FILE.matcher(path);
+        if (query != null) {
+            text(ex, 404, "Not found.");
+        } else if (path.equals("/")) {
+            String nonce = nonce(ex.getResponseHeaders());
+            send(ex, 200, HTML, assets.index(nonce));
+        } else if (path.equals("/api/info")) {
+            json(ex, 200, session.json());
+        } else if (path.equals("/api/jobs")) {
+            json(ex, 200, jobs.list());
+        } else if (result.matches()) {
+            Optional<String> r = jobs.result(result.group(1));
+            if (r.isPresent()) {
+                send(ex, 200, JSON, r.get().getBytes(StandardCharsets.UTF_8));
+            } else {
+                json(ex, 404, Map.of("error", "the result is not kept any more"));
+            }
+        } else if (log.matches()) {
+            json(ex, 200, Map.of("lines", jobs.log(log.group(1)).orElse(List.of())));
+        } else if (file.matches()) {
+            download(ex, files.find(file.group(1)));
+        } else {
+            Optional<Assets.File> f = assets.file(path);
+            if (f.isPresent()) {
+                send(ex, 200, f.get().type(), f.get().body());
+            } else {
+                text(ex, 404, "Not found.");
+            }
+        }
+    }
+
+    /** A file of the run. The browser saves it, and never shows it as a page. */
+    private static void download(HttpExchange ex, Optional<SessionFiles.Item> item) throws IOException {
+        if (item.isEmpty() || !Files.isRegularFile(item.get().path())) {
+            text(ex, 404, "The file is not kept any more.");
+            return;
+        }
+        ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + item.get().name() + "\"");
+        long size = Files.size(item.get().path());
+        ex.sendResponseHeaders(200, size == 0 ? -1 : size);
+        if (size > 0) {
+            try (OutputStream out = ex.getResponseBody()) {
+                Files.copy(item.get().path(), out);
+            }
+        }
+    }
+
+    /** Takes a file from the browser into the private directory of the run. */
+    private void upload(HttpExchange ex) throws IOException {
+        Matcher name = NAME.matcher(String.valueOf(ex.getRequestURI().getRawQuery()));
+        if (!name.matches()) {
+            json(ex, 400, Map.of("error", "give name=NAME"));
+            return;
+        }
+        try {
+            json(ex, 200, files.upload(URLDecoder.decode(name.group(1), StandardCharsets.UTF_8), ex.getRequestBody()).json());
+        } catch (SessionFiles.TooLargeException e) {
+            json(ex, 413, Map.of("error", e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            json(ex, 400, Map.of("error", "the name is not valid"));
+        }
+    }
+
+    /** Waits for the next events. */
+    private void follow(HttpExchange ex, String query) throws IOException {
+        Matcher after = AFTER.matcher(query == null ? "" : query);
+        if (!after.matches()) {
+            json(ex, 400, Map.of("error", "give after=NUMBER"));
+            return;
+        }
+        if (!followers.tryAcquire()) {
+            json(ex, 429, Map.of("error", MAX_FOLLOWERS + " pages follow the operations already: close some"));
+            return;
+        }
+        Map<String, Object> events;
+        try {
+            events = jobs.events(Long.parseLong(after.group(1)), FOLLOW);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        } finally {
+            followers.release();
+        }
+        json(ex, 200, events);
     }
 
     /** A request that can lead to a change: it must come from this page. */
     private void post(HttpExchange ex, String path) throws IOException {
         String origin = ex.getRequestHeaders().getFirst("Origin");
-        String site = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
-        if (origin == null || !origins.contains(origin) || (site != null && !site.equals("same-origin"))) {
+        if (origin == null || !origins.contains(origin)) {
             text(ex, 403, "Cross-site requests are refused.");
             return;
         }
         String type = ex.getRequestHeaders().getFirst("Content-Type");
+        if (path.equals("/api/files")) {
+            // A form of another site cannot send this type without a question of the browser.
+            if (type == null || !type.equals("application/octet-stream")) {
+                text(ex, 415, "Send the octets of the file.");
+                return;
+            }
+            upload(ex);
+            return;
+        }
         if (type == null || !type.startsWith("application/json")) {
             text(ex, 415, "Send JSON.");
             return;
@@ -315,16 +394,53 @@ public final class UiServer implements AutoCloseable {
             return;
         }
         switch (path) {
-            case "/api/call" -> call(ex, request);
-            case "/api/plan" -> plan(ex, request);
-            case "/api/send" -> sendPlan(ex, request);
+            case "/api/jobs" -> start(ex, request);
             case "/api/cancel" -> {
                 if (request.get("plan") instanceof String id) {
-                    plans.remove(id);
+                    jobs.forget(id);
+                    json(ex, 200, Map.of("cancelled", true));
+                } else {
+                    json(ex, 200, Map.of("cancelled", jobs.cancel(request.get("job"))));
                 }
-                json(ex, 200, Map.of("cancelled", true));
             }
+            case "/api/answer" -> {
+                Optional<String> why = jobs.answer(request.get("job"), request.get("question"),
+                        Boolean.TRUE.equals(request.get("yes")), request.get("name"));
+                json(ex, why.isEmpty() ? 200 : 409, why.isEmpty() ? Map.of("answered", true) : Map.of("error", why.get()));
+            }
+            case "/api/trust" -> {
+                boolean trusted = jobs.trust(request.get("job"), request.get("sha256"));
+                json(ex, trusted ? 200 : 409, trusted ? Map.of("trusted", true) : Map.of("error", "not trusted: read the "
+                        + "certificate again. A CPU with a certificate in the site profile keeps that one."));
+            }
+            case "/api/read" -> json(ex, 200, Map.of("read", jobs.read(request.get("job"))));
             default -> text(ex, 404, "Not found.");
+        }
+    }
+
+    /** Starts an operation, or sends a plan. */
+    private void start(HttpExchange ex, Map<String, Object> request) throws IOException {
+        try {
+            if (request.containsKey("plan")) {
+                Optional<String> job = jobs.send(request.get("plan"));
+                if (job.isEmpty()) {
+                    json(ex, 410, Map.of("error", "the plan is unknown, used or expired (after " + Jobs.PLAN_TTL.toMinutes()
+                            + " min): plan the change again. Nothing was sent."));
+                } else {
+                    json(ex, 200, Map.of("job", job.get()));
+                }
+                return;
+            }
+            Optional<Operations.Operation> operation = Operations.find(request.get("operation"));
+            if (operation.isEmpty()) {
+                json(ex, 400, Map.of("error", "unknown operation"));
+                return;
+            }
+            json(ex, 200, Map.of("job", jobs.start(operation.get(), request.get("arguments"))));
+        } catch (IllegalArgumentException e) {
+            json(ex, 400, Map.of("error", "invalid arguments: " + e.getMessage()));
+        } catch (Jobs.BusyException e) {
+            json(ex, 429, Map.of("error", e.getMessage()));
         }
     }
 
@@ -345,7 +461,7 @@ public final class UiServer implements AutoCloseable {
         for (String header : cookies) {
             for (String c : header.split(";")) {
                 String t = c.strip();
-                if (t.startsWith(COOKIE + "=") && same(t.substring(COOKIE.length() + 1), token)) {
+                if (t.startsWith(cookie + "=") && same(t.substring(cookie.length() + 1), token)) {
                     return true;
                 }
             }
@@ -358,110 +474,14 @@ public final class UiServer implements AutoCloseable {
                 expected.getBytes(StandardCharsets.US_ASCII));
     }
 
-    /** A tool of the request with its checked arguments. */
-    private record Parsed(McpTools.Tool tool, McpTools.Call call) {
-    }
-
-    private Optional<Parsed> parse(HttpExchange ex, Map<String, Object> request, boolean change) throws IOException {
-        Object name = request.get("tool");
-        Optional<McpTools.Tool> tool = name instanceof String n && (change ? McpTools.WRITE_TOOLS.stream()
-                .anyMatch(t -> t.name().equals(n)) : READ_TOOLS.contains(n)) ? McpTools.find(n, change)
-                : Optional.empty();
-        if (tool.isEmpty()) {
-            json(ex, 400, Map.of("error", "unknown tool"));
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(new Parsed(tool.get(), McpTools.call(tool.get(), request.get("arguments"))));
-        } catch (IllegalArgumentException e) {
-            json(ex, 400, Map.of("error", "invalid arguments: " + e.getMessage()));
-            return Optional.empty();
-        }
-    }
-
-    private void call(HttpExchange ex, Map<String, Object> request) throws IOException {
-        Optional<Parsed> parsed = parse(ex, request, false);
-        if (parsed.isPresent()) {
-            Parsed p = parsed.get();
-            json(ex, 200, outcome(runner.run(McpTools.commandLine(p.tool(), p.call(), "json"))));
-        }
-    }
-
-    private void plan(HttpExchange ex, Map<String, Object> request) throws IOException {
-        Optional<Parsed> parsed = parse(ex, request, true);
-        if (parsed.isEmpty()) {
-            return;
-        }
-        McpTools.Tool tool = parsed.get().tool();
-        McpTools.Call call = parsed.get().call();
-        Instant now = clock.instant();
-        plans.values().removeIf(p -> p.expires().isBefore(now));
-        if (plans.size() >= MAX_PLANS) {
-            json(ex, 429, Map.of("error", MAX_PLANS + " changes wait for a confirmation already"));
-            return;
-        }
-        AtomicReference<String> asked = new AtomicReference<>();
-        Outcome o = runner.change(McpTools.commandLine(tool, call, "json"), q -> {
-            asked.set(q);
-            return Optional.of(false);
-        });
-        if (asked.get() == null) {
-            json(ex, 200, outcome(o));
-            return;
-        }
-        String id = HexFormat.of().formatHex(nonce(16));
-        plans.put(id, new Plan(tool.name(), call, asked.get(), now.plus(PLAN_TTL)));
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("plan", id);
-        m.put("question", asked.get());
-        json(ex, 200, m);
-    }
-
-    private void sendPlan(HttpExchange ex, Map<String, Object> request) throws IOException {
-        Plan p = request.get("plan") instanceof String id ? plans.remove(id) : null;
-        if (p == null || p.expires().isBefore(clock.instant())) {
-            json(ex, 410, Map.of("error", "the plan is unknown, used or expired (after " + PLAN_TTL.toMinutes()
-                    + " min): plan the change again. Nothing was sent."));
-            return;
-        }
-        McpTools.Tool tool = McpTools.find(p.tool(), true).orElseThrow();
-        AtomicBoolean changed = new AtomicBoolean();
-        Outcome o = runner.change(McpTools.commandLine(tool, p.call(), "json"),
-                Confirmer.only(p.question(), changed));
-        if (changed.get()) {
-            json(ex, 200, Map.of("code", o.code(), "error", "not sent: the change is not the one that you confirmed "
-                    + "(the value before, or the CPU, changed). Plan it again. Nothing was sent."));
-            return;
-        }
-        trace.accept("ui: " + p.tool() + ": exit " + o.code());
-        json(ex, 200, outcome(o));
-    }
-
-    private static byte[] nonce(int n) {
+    private static byte[] random(int n) {
         byte[] b = new byte[n];
         RANDOM.nextBytes(b);
         return b;
     }
 
-    private static Map<String, Object> outcome(Outcome o) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("code", o.code());
-        Object result = null;
-        if (!o.out().isBlank()) {
-            try {
-                result = JsonReader.read(o.out(), LARGE);
-            } catch (JsonException e) {
-                result = null;
-            }
-        }
-        m.put("result", result);
-        String err = o.err().strip();
-        m.put("error", err.isEmpty() ? null : err.length() > 8192 ? err.substring(0, 8192) + "…" : err);
-        return m;
-    }
-
     private static void json(HttpExchange ex, int status, Object body) throws IOException {
-        send(ex, status, "application/json; charset=utf-8", Json.write(body, false).getBytes(StandardCharsets.UTF_8));
+        send(ex, status, JSON, Json.write(body, false).getBytes(StandardCharsets.UTF_8));
     }
 
     private static void text(HttpExchange ex, int status, String body) throws IOException {

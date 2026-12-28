@@ -70,8 +70,8 @@ class EngineeringTest {
         assertThat((List<?>) d.get("limits")).hasSize(Limits.ROWS.size());
         List<?> commands = (List<?>) d.get("commands");
         assertThat(commands).filteredOn(c -> Boolean.TRUE.equals(((Map<?, ?>) c).get("changesCpu")))
-                .extracting(c -> String.valueOf(((Map<?, ?>) c).get("command"))).containsExactly("s7 checkout", "s7 clock", "s7 cpu", "s7 undo",
-                        "s7 write");
+                .extracting(c -> String.valueOf(((Map<?, ?>) c).get("command"))).containsExactly("s7 checkout", "s7 clock", "s7 cpu", "s7 probe-write",
+                        "s7 undo", "s7 write");
         assertThat(r.out()).contains("s7 plus write", "s7 skills install").doesNotContain("${");
     }
 
@@ -163,7 +163,11 @@ class EngineeringTest {
         assertThat(cpu.memory.get("DB1.DBW12:INT").asLong()).isEqualTo(9);
         String restored = plan("{\"name\": \"a\", \"cpu\": \"press\", \"write\": \"counter\", \"value\": 1}").toString();
         assertThat(cpu.run("checkout", restored, "--site", "lab", "--yes").code()).isZero();
-        assertThat(cpu.run("undo", "--site", "lab", "--yes").err()).contains("left no value changed");
+        List<String> lines = Files.readAllLines(cpu.audit());
+        String clean = lines.get(lines.size() - 1).replaceAll(".*\"session\":\"([^\"]+)\".*", "$1");
+        assertThat(cpu.run("undo", "--site", "lab", "--yes", "--session", clean).err()).contains("left no value changed");
+        // A run that left nothing does not hide the one before it.
+        assertThat(cpu.run("undo", "--site", "lab", "--yes").err()).contains("holds 9 now");
     }
 
     @Test

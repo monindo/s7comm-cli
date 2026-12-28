@@ -12,11 +12,13 @@ import com.monindo.protocol.s7comm.cli.command.InfoCommand;
 import com.monindo.protocol.s7comm.cli.command.McpCommand;
 import com.monindo.protocol.s7comm.cli.command.PlusCommands;
 import com.monindo.protocol.s7comm.cli.command.ProbeCommand;
+import com.monindo.protocol.s7comm.cli.command.ProbeWriteCommand;
 import com.monindo.protocol.s7comm.cli.command.ReadCommand;
 import com.monindo.protocol.s7comm.cli.command.ServeCommand;
 import com.monindo.protocol.s7comm.cli.command.SimCommand;
 import com.monindo.protocol.s7comm.cli.command.SiteCommand;
 import com.monindo.protocol.s7comm.cli.command.SkillsCommands;
+import com.monindo.protocol.s7comm.cli.command.SlotsCommand;
 import com.monindo.protocol.s7comm.cli.command.SnapshotCommand;
 import com.monindo.protocol.s7comm.cli.command.SurveyCommand;
 import com.monindo.protocol.s7comm.cli.command.UiCommand;
@@ -32,6 +34,7 @@ import java.io.PrintWriter;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 import picocli.CommandLine;
 
 /** The entry point of the {@code s7} command. */
@@ -68,8 +71,22 @@ public final class Main {
      * @param args    the arguments of the command line
      */
     public static int run(Console console, PrintWriter out, PrintWriter err, String... args) {
+        return run(console, out, err, cause -> { }, args);
+    }
+
+    /**
+     * Runs one command, tells why it failed, and returns its exit code.
+     *
+     * @param console where the run writes, asks and finds its settings
+     * @param out     the same standard output, for the texts of help
+     * @param err     the same standard error, for the mistakes of the command line
+     * @param failed  takes the failure that ends the command, after its message is written
+     * @param args    the arguments of the command line
+     */
+    public static int run(Console console, PrintWriter out, PrintWriter err, Consumer<Throwable> failed, String... args) {
         CommandLine root = new CommandLine(new RootCommand());
-        for (Object c : new Object[] {new ProbeCommand(console), new InfoCommand(console), new ReadCommand(console),
+        for (Object c : new Object[] {new ProbeCommand(console), new ProbeWriteCommand(console),
+            new SlotsCommand(console), new InfoCommand(console), new ReadCommand(console),
             new WriteCommand(console), new WatchCommand(console), new ClockCommand(console), new BlocksCommand(console),
             new UploadCommand(console), new CpuCommand(console), new SnapshotCommand(console),
             new DiffCommand(console), new UndoCommand(console), new AuditCommand(console), new SiteCommand(console),
@@ -94,6 +111,7 @@ public final class Main {
             Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
             err.println("s7: " + Text.oneLine(cause.getMessage() == null ? cause.toString()
                     : cause.getMessage()));
+            failed.accept(cause);
             return ExitCode.of(cause).code();
         });
         return root.execute(args);

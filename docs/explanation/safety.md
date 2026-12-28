@@ -16,6 +16,35 @@ Each change passes these steps in order:
 
 `checkout` asks one time for all the writes of its plan. Each write then has its own lines.
 
+## probe-write
+
+`probe` sends no change. `probe-write` changes the values that you name, then puts them back. Only a person can run it, in a
+terminal or in the page of `ui`: `mcp` refuses it. It passes the same steps, with one confirmation for its plan, and it adds these rules:
+
+- It writes to data blocks and markers only. An output moves equipment.
+- It leaves out a value that moves by itself, and a variable whose program the CPU cannot check.
+- It leaves out a date or a duration whose octets a write would change, for example one with a wrong day of the week.
+- It puts the value before back also after a refusal, a lost answer or Ctrl+C.
+- It writes this value only if the CPU still holds the test value. Another value belongs to a program or a person: it stays, and the report
+  names it.
+- After a write without an answer, it writes no more to this target. It waits some seconds, reads again, and puts the value back if the CPU
+  took the write late.
+- It puts a value back also when the audit trail cannot be written. A test value that stays is worse than a missing line. The run
+  then stops.
+- A clock, a stop or a restart needs its own option and its own confirmation. `--yes` is not enough.
+
+The command cannot recognize a safety program, and it cannot know what a value does. Over S7comm, it leaves out a data block that the CPU
+does not call an ordinary one. With `--name` only, it has no such information. It always warns before the question. Only you can choose data that moves nothing.
+
+A killed process, or a lost network, puts nothing back. The report, written before the first change, has the values. `s7 undo` finds each
+write of the run in the audit trail, also one without an answer, and puts the value back if the CPU still holds the test value.
+
+A CPU can take a write, a stop or a restart after the end of the run. No command can prevent it. The end of the run then says
+`CHECK AGAIN`, or that the stop or the restart had no answer. The exit code is 6.
+
+The value goes back, but not always each octet of the data block. After an empty text, one octet that is not a part of the text can stay
+changed.
+
 ## Why undo can refuse
 
 A CPU runs a program, and other people use it too. When the CPU holds another value than the one of the write, somebody or something

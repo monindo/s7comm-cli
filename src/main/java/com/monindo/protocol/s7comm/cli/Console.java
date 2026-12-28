@@ -22,9 +22,10 @@ import java.util.function.Supplier;
  * @param via      who runs the command
  * @param lock     why every change is refused, or empty
  * @param session  the random identifier of the run in the audit trail
+ * @param stop     asks this run alone to stop, or empty when only the end of the process does
  */
 public record Console(Consumer<String> data, Consumer<String> note, boolean terminal, Confirmer confirm,
-        Supplier<InputStream> in, Map<String, String> env, Via via, Optional<String> lock, String session) {
+        Supplier<InputStream> in, Map<String, String> env, Via via, Optional<String> lock, String session, Optional<StopSignal> stop) {
 
     /** Who runs a command. */
     public enum Via {
@@ -56,7 +57,7 @@ public record Console(Consumer<String> data, Consumer<String> note, boolean term
         return new Console(text -> {
             out.print(text);
             out.flush();
-        }, err::println, terminal, confirm, in, env, Via.CLI, Optional.empty(), newSession());
+        }, err::println, terminal, confirm, in, env, Via.CLI, Optional.empty(), newSession(), Optional.empty());
     }
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -68,7 +69,12 @@ public record Console(Consumer<String> data, Consumer<String> note, boolean term
     /** The console of one command that a server of this command runs: it has its own output, and its own session. */
     public Console child(PrintWriter out, PrintWriter err, Confirmer answer, Via who, Optional<String> refusal) {
         Console c = of(out, err, false, answer, InputStream::nullInputStream, env);
-        return new Console(c.data(), c.note(), false, answer, c.in(), env, who, lock.or(() -> refusal), c.session());
+        return new Console(c.data(), c.note(), false, answer, c.in(), env, who, lock.or(() -> refusal), c.session(), Optional.empty());
+    }
+
+    /** The same console, for a run that this signal stops. */
+    public Console stoppedBy(StopSignal signal) {
+        return new Console(data, note, terminal, confirm, in, env, via, lock, session, Optional.of(signal));
     }
 
     /** The same console with one more environment variable, or without it when the value is {@code null}. */
@@ -79,7 +85,7 @@ public record Console(Consumer<String> data, Consumer<String> note, boolean term
         } else {
             m.put(name, value);
         }
-        return new Console(data, note, terminal, confirm, in, m, via, lock, session);
+        return new Console(data, note, terminal, confirm, in, m, via, lock, session, stop);
     }
 
     /** An environment variable; a blank one is as good as none. */

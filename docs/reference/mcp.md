@@ -19,7 +19,7 @@ Each tool except `list_cpus` takes `cpu`, the name or the address of the CPU. Wi
 | Tool | Command | More arguments |
 |---|---|---|
 | `list_cpus` | `site` | None. It needs a site profile |
-| `probe` | `probe` | None |
+| `slots` | `slots` | None |
 | `info` | `info` | None |
 | `read` | `read` | `addresses` |
 | `watch` | `watch` | `addresses`, `duration`, `count`, `interval` |
@@ -49,7 +49,7 @@ The server has these tools only with `--allow-write` and a list in the site prof
 With `--validate-each-write`, a person confirms each write in the application of the agent. The answer must come in 5 minutes, or 10 with the
 version `2026-07-28`.
 
-No tool runs `checkout`, `undo`, `survey` or `serve`. No tool sets the clock, stops a CPU or starts one.
+No tool runs `checkout`, `undo`, `survey`, `serve`, `probe` or `probe-write`. No tool sets the clock, stops a CPU or starts one.
 
 ## Results
 

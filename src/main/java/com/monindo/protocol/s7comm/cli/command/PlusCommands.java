@@ -99,6 +99,7 @@ public final class PlusCommands {
             m.put("value", plain(r.value()));
         } else {
             m.put("error", r.failure().orElseThrow().getMessage());
+            Addresses.hints(m, r.failure().orElseThrow());
         }
         return m;
     }

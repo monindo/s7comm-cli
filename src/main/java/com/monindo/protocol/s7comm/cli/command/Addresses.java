@@ -5,6 +5,7 @@ import com.monindo.protocol.s7comm.S7ItemException;
 import com.monindo.protocol.s7comm.cli.ValueText;
 import com.monindo.protocol.s7comm.client.ReadResult;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Results of reads as rows. */
@@ -16,6 +17,18 @@ final class Addresses {
     static String error(ReadResult r) {
         S7Exception e = r.failure().orElseThrow();
         return e instanceof S7ItemException i ? i.returnCode().toString() : String.valueOf(e.getMessage());
+    }
+
+    /** The names of the likely causes of a failure, for a program that explains them to its user. */
+    static List<String> hints(Throwable failure) {
+        return failure instanceof S7Exception e ? e.hints().stream().map(Enum::name).toList() : List.of();
+    }
+
+    /** Adds the likely causes of a failed value, when the library knows some. */
+    static void hints(Map<String, Object> value, S7Exception failure) {
+        if (!failure.hints().isEmpty()) {
+            value.put("hints", hints(failure));
+        }
     }
 
     /** The name of an address in the site profile, or {@code null}. */
@@ -34,6 +47,7 @@ final class Addresses {
             m.put("value", ValueText.json(r.address(), r.value()));
         } else {
             m.put("error", error(r));
+            hints(m, r.failure().orElseThrow());
         }
         return m;
     }

@@ -1,7 +1,7 @@
 # The s7 command in a container, to run `s7 serve` as a service. Put s7.jar (the self-contained jar of a
 # release) next to this file, then: docker build -t s7-serve .
 # The digest is the one of the multi-platform index.
-FROM eclipse-temurin:21-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
+FROM eclipse-temurin:21-jre-jammy@sha256:c49679030e6d840bd2ec87f6f0fe4bef44f788db4b80128c2b09f71563aa1a7f
 RUN printf '#!/bin/sh\nexec java -jar /opt/s7/s7.jar "$@"\n' > /usr/local/bin/s7 \
     && chmod 0755 /usr/local/bin/s7 \
     && useradd --system --uid 10001 --create-home --home-dir /home/s7 --shell /usr/sbin/nologin s7 \
@@ -28,4 +28,4 @@ LABEL org.opencontainers.image.title="s7comm-cli" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.created="$CREATED" \
-      org.opencontainers.image.base.name="docker.io/library/eclipse-temurin:21-jre-noble"
+      org.opencontainers.image.base.name="docker.io/library/eclipse-temurin:21-jre-jammy"

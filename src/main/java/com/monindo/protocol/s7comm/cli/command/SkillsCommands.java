@@ -3,6 +3,7 @@ package com.monindo.protocol.s7comm.cli.command;
 import com.monindo.protocol.s7comm.cli.CliException;
 import com.monindo.protocol.s7comm.cli.Console;
 import com.monindo.protocol.s7comm.cli.ExitCode;
+import com.monindo.protocol.s7comm.cli.Question;
 import com.monindo.protocol.s7comm.cli.RootCommand;
 import com.monindo.protocol.s7comm.cli.output.Table;
 import com.monindo.protocol.s7comm.cli.output.Text;
@@ -21,12 +22,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
-import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
+import picocli.CommandLine;
 
 /** {@code s7 skills}: the agent skills that the command holds, and their files in the directories of agents. */
 public final class SkillsCommands {
@@ -213,7 +214,7 @@ public final class SkillsCommands {
         abstract List<Target> found(String where, Path base);
 
         final boolean silent() {
-            return yes || dryRun;
+            return yes || dryRun || console().via() == Console.Via.UI; // A page asks for the files, not for each agent.
         }
 
         private List<Target> targets() {
@@ -240,7 +241,11 @@ public final class SkillsCommands {
             checkNames(names);
             List<Installer.Outcome> outcomes = new ArrayList<>();
             try {
-                for (Target t : targets()) {
+                List<Target> chosen = targets();
+                if (console().via() == Console.Via.UI && !dryRun) {
+                    confirm(chosen);
+                }
+                for (Target t : chosen) {
                     outcomes.add(run(t, names, force, dryRun));
                 }
             } catch (IOException e) {
@@ -276,6 +281,20 @@ public final class SkillsCommands {
                         + "them. --force replaces or deletes them.");
             }
             return (kept ? ExitCode.PARTIAL : ExitCode.SUCCESS).code();
+        }
+
+        /** In a page, a person sees each file before anything changes. */
+        private void confirm(List<Target> chosen) throws IOException {
+            List<Question.Item> items = new ArrayList<>();
+            for (Target t : chosen) {
+                for (Installer.Step step : run(t, names, force, true).steps()) {
+                    items.add(new Question.Item(null, step.result().word(), t.directory().resolve(step.path()).toString(), null, null));
+                }
+            }
+            if (!console().confirm().ask(new Question(Question.Kind.FILES, action() + " " + items.size() + " file(s) of skills?", items,
+                    null)).orElse(false)) {
+                throw new CliException(ExitCode.REFUSED, "not confirmed. No file changed.");
+            }
         }
 
         /** The directories of the scope where s7 installed skills. */

@@ -14,6 +14,7 @@ Start with [Read your first value](tutorials/read-your-first-value.md). `s7 COMM
 - [Use a site profile](how-to/use-a-site-profile.md): names for CPUs and addresses.
 - [Survey a site](how-to/survey-a-site.md): collect, save and compare.
 - [Run a checkout plan](how-to/run-a-checkout-plan.md): check a new installation, with a report.
+- [Check a real CPU](how-to/check-a-device.md): a report for the project, from a test bench.
 - [Undo a change](how-to/undo-a-change.md): the audit trail and the way back.
 - [Run serve as a service](how-to/run-serve-as-a-service.md): publish values, accept writes, metrics and containers.
 - [Use the page](how-to/use-the-page.md): read and write in a browser.

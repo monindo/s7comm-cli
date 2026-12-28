@@ -83,7 +83,7 @@ class CommandsTest {
         assertThat(json()).containsEntry("schema", "s7comm-cli/read/1");
         assertThat(out.toString()).contains("\"value\": 0.1").contains("\"value\": false").contains("PT0S");
         assertThat(cpu("read", "DB1.DBB0", "DB9.DBB0")).isEqualTo(ExitCode.PARTIAL.code());
-        assertThat(out.toString()).contains("\"error\"");
+        assertThat(out.toString()).contains("\"error\"").contains("\"hints\"").contains("BLOCK_MISSING");
         assertThat(cpu("read", "DB9.DBB0")).isEqualTo(ExitCode.DEVICE_ERROR.code());
         assertThat(cpu("read", "nothing")).isEqualTo(ExitCode.USAGE.code());
         terminal = true;
@@ -149,10 +149,10 @@ class CommandsTest {
     }
 
     @Test
-    void infoProbeBlocksAndClock() {
+    void infoSlotsBlocksAndClock() {
         assertThat(cpu("info")).isZero();
         assertThat(json()).containsEntry("moduleName", "s7comm-server").containsEntry("state", "RUN");
-        assertThat(cpu("probe", "--max-slot", "1")).isZero();
+        assertThat(cpu("slots", "--max-slot", "1")).isZero();
         assertThat(out.toString()).contains("\"accepted\": true").contains("\"pduLength\": 480");
         assertThat(cpu("blocks")).isZero();
         assertThat(out.toString()).contains("\"number\": 2");
@@ -250,7 +250,7 @@ class CommandsTest {
     void connectionsThatFail() {
         server.close();
         assertThat(cpu("read", "DB1.DBB0", "--timeout", "500ms")).isEqualTo(ExitCode.NO_ANSWER.code());
-        assertThat(cpu("probe", "--max-slot", "0", "--timeout", "500ms")).isEqualTo(ExitCode.NO_ANSWER.code());
+        assertThat(cpu("slots", "--max-slot", "0", "--timeout", "500ms")).isEqualTo(ExitCode.NO_ANSWER.code());
         assertThat(cpu("read", "DB1.DBB0", "--timeout", "5")).isEqualTo(ExitCode.USAGE.code());
         assertThat(cpu("read", "DB1.DBB0", "--timeout", "1h")).isEqualTo(ExitCode.USAGE.code());
         assertThat(cpu("read", "DB1.DBB0", "--tsaps", "1")).isEqualTo(ExitCode.USAGE.code());
@@ -297,7 +297,7 @@ class CommandsTest {
         assertThat(run("--version")).isZero();
         assertThat(out.toString()).startsWith("s7 0.");
         assertThat(run("--help")).isZero();
-        assertThat(out.toString()).contains("probe", "read", "write", "sim", "Exit codes");
+        assertThat(out.toString()).contains("slots", "probe", "read", "write", "sim", "Exit codes");
         assertThat(run("nothing")).isEqualTo(ExitCode.USAGE.code());
         assertThat(run("read", "h", "@file")).isEqualTo(ExitCode.USAGE.code());
         for (ExitCode c : ExitCode.values()) {
