@@ -1,14 +1,15 @@
 // Settings of this computer: the AI agents and their skills, the command line, and about the program.
 
-import { after, brand, button, c, change, commandLine, copy, device, facts, field, hint, more, pane, plain, problem, progress, select, state, table, tabs,
-  task, tick, view } from '../kit.js';
-import { saveText } from '../api.js';
+import { after, brand, button, c, change, commandLine, copy, detailHead, device, empty, facts, field, hint, more, pane, plain, press, problem, progress, select, split, state, table,
+  tabs, task, termed, tick, view } from '../kit.js';
+import { ask, saveText } from '../api.js';
 import { icons } from '../icons.js';
-import { store, tab } from '../store.js';
+import { arrived, canSave, defaultSite, loadSites, openSite, profileOf, saveSite, sites } from '../sites.js';
+import { TABS, say, store, tab } from '../store.js';
 
 const { h, reactive, ref, onMounted } = Vue;
-const f = reactive({ skill: null, file: '', agent: 'auto', scope: 'project', force: false, chosen: [], find: '' });
-const t = Object.fromEntries(['version', 'skills', 'act', 'text', 'completion', 'describe'].map((k) => [k, task()]));
+const f = reactive({ skill: null, file: '', agent: 'auto', scope: 'project', force: false, chosen: [], find: '', profile: null });
+const t = Object.fromEntries(['version', 'skills', 'act', 'text', 'completion', 'describe', 'site', 'edit'].map((k) => [k, task()]));
 
 const list = () => t.skills.go('skills-list', {});
 const alter = async (operation) => {
@@ -96,8 +97,121 @@ const About = () => pane(null, null, [
   table(['Name', 'Version', 'Licence'], parts.value.map((p) => [p.name, p.version, p.licence])),
   h('p', { class: 'hint mt-4' }, store.brand.notice)]);
 
-const TABS = [['agent', 'AI agents'], ['terminal', 'Command line'], ['about', 'About']];
-const LOADS = { agent: () => t.skills.result || list(), terminal: () => t.describe.result || t.describe.go('describe', {}), about: () => t.version.result || t.version.go('version', {}) };
+const FROM = { start: 'The start of the program', profile: 'The site profile', session: 'This session', default: 'The default of the program' };
+const s = reactive({ timeout: '', error: null });
+
+/** Changes a setting for this session: no file changes. */
+async function use(timeout, reports) {
+  const r = await ask('/api/session', { timeout: timeout || null, anomalyReports: Boolean(reports) });
+  s.error = r.error || null;
+  if (!r.error) {
+    await arrived(r);
+    s.timeout = r.timeout.value || '';
+  }
+}
+const own = (x) => x.from === 'session' || x.from === 'start';
+
+/** Changes a profile. The program shows what it writes, and asks. */
+async function edit(operation, args, text) {
+  const r = await t.edit.go(operation, args);
+  if (r.code === 0) {
+    say(text);
+    await loadSites();
+  }
+  return r;
+}
+
+async function saveSettings() {
+  const { site, timeout, anomalyReports: reports } = store.info;
+  const r = await edit('site-set', { profile: site, siteTimeout: own(timeout) ? timeout.value : null, reports: own(reports) && reports.value }, 'Saved to the site ' + site + '.');
+  if (r.code === 0) {
+    use(null, false);
+  }
+}
+
+const Always = (name) => (defaultSite() === name ? button('Ask at each start', () => edit('site-use', { none: true }, 'The page asks for the site at each start.'))
+  : button('Open ' + name + ' at each start', () => edit('site-use', { profile: name }, 'The page opens ' + name + ' at each start.')));
+
+const Session = () => {
+  const { site, saved, timeout, anomalyReports: reports, memory } = store.info;
+  const differs = own(timeout) || own(reports);
+  return [
+    pane('Settings of this session', 'They count for each CPU that has no setting of its own, until the program ends.', [
+      table(['Setting', 'Value', 'Where it comes from'], [
+        ['Site', site ? device(site) : 'None', site ? (saved ? 'A profile of this computer' : 'A file that the start named') : ''],
+        [termed('Time to wait', 'timeout'), timeout.value || '3 s by address, 5 s by name', FROM[timeout.from]],
+        [termed('Reports of answers against the protocol', 'anomalyReports'), reports.value ? 'On' : 'Off', FROM[reports.from]],
+        ['Changes', store.info.readOnly ? 'Refused' : 'Asked one by one', store.info.readOnly ? 'Locked: ' + store.info.readOnly : FROM.default],
+        ['Certificate authority', store.info.authority ? 'Yes' : 'None', FROM.start], ['Password for the CPUs', store.info.password ? 'Yes' : 'None', 'The environment of the program'],
+        ['Configurations to serve', store.info.configs.length ? store.info.configs.join(', ') : 'None', FROM.start]]),
+      h('form', { class: 'row mt-4', onSubmit: (e) => { e.preventDefault(); use(s.timeout.trim(), own(reports) && reports.value); } }, [
+        field('Time to wait', s, 'timeout', { class: 'field', hint: 'For example 500ms or 10s' }), c('VBtn', { type: 'submit', variant: 'outlined' }, 'Use it now')]),
+      c('VCheckbox', { label: 'Report answers against the protocol', hideDetails: true, color: 'primary', modelValue: Boolean(reports.value), disabled: reports.from === 'profile',
+        'onUpdate:modelValue': (v) => use(own(timeout) ? timeout.value : null, v) }),
+      s.error ? problem(s.error) : null,
+      saved && differs ? h('div', { class: 'differs mt-3' }, [h('p', { class: 'mb-2' }, 'This session differs from the site profile.'),
+        canSave() ? null : hint('The profile is read-only: the page does not change it.'),
+        h('div', { class: 'row' }, [canSave() ? button('Save to ' + site + '…', saveSettings) : null, button('Use the profile again', () => use(null, false))])]) : null,
+      t.edit.error ? problem(t.edit) : null]),
+    pane('The next start', null, [
+      h('p', { class: 'mb-3' }, defaultSite() ? ['The page opens the site ', h('b', {}, device(defaultSite())), '. The command line takes it too.'] : 'The page asks for the site, and connects to nothing before.'),
+      h('div', { class: 'row' }, [saved ? Always(site) : null, defaultSite() && defaultSite() !== site ? button('Ask at each start', () => edit('site-use', { none: true }, 'The page asks for the site at each start.')) : null,
+        !site ? button('Save as a site…', saveSite, { prependIcon: icons.site }) : null])]),
+    pane('What the page keeps', 'The look, the interval of Live, and the names of the last sites and CPUs. No value, no password and no certificate. The program sends this file to nobody.', [
+      facts([['File', h('span', { class: 'mono wrap' }, memory.file)], ['Last sites and CPUs', (memory.recent || []).map((r) => r.site || r.host).join(', ') || 'None']]),
+      h('div', { class: 'row mt-3' }, button('Forget the last sites and devices', async () => { await ask('/api/memory', { forget: true }); Object.assign(store.info.memory, { recent: [], lastSite: null }); say('Forgotten.'); }))])];
+};
+
+const e = reactive({ name: null, description: '', timeout: '', reports: false, lock: false });
+
+function choose(name) {
+  const p = profileOf(name);
+  f.profile = name;
+  t.site.go('site', { profile: name }).then((r) => {
+    Object.assign(e, { name: name, description: (p && p.description) || '', timeout: (r.result && r.result.timeout) || '', reports: Boolean(r.result && r.result.anomalyReports), lock: false });
+  });
+}
+
+const Detail = (p) => {
+  const one = t.site;
+  const d = one.result;
+  const after_ = async (operation, args, text) => { const r = await edit(operation, args, text); if (r.code === 0) { choose(p.name); } };
+  const save = () => after_('site-set', { profile: p.name, description: e.description.trim() || null, siteTimeout: e.timeout.trim() || null, reports: e.reports, noReports: !e.reports && d.anomalyReports, lock: e.lock },
+    'Saved: the site ' + p.name + '.');
+  return [detailHead(device(p.name), () => { f.profile = null; }),
+    one.busy ? progress('Reading the profile…') : null,
+    one.error && !d ? problem(one) : null,
+    d ? [h('p', { class: 'my-3' }, state('ok', 'The profile is valid: ' + d.cpus.length + (d.cpus.length === 1 ? ' CPU' : ' CPUs') + (d.readOnly ? ', and it refuses every change.' : '.'))),
+      h('div', { class: 'row mb-3' }, [store.info.site === p.name ? state('ok', 'open') : button('Open', () => openSite(p.name)), Always(p.name)]),
+      table(['CPU', 'Address', 'Names', ''], d.cpus.map((x) => [device(x.name), device(x.host), x.addresses.length + ' by address, ' + x.variables.length + ' by name',
+        p.readOnly ? '' : c('VBtn', { icon: icons.remove, size: 'small', variant: 'text', 'aria-label': 'Remove ' + x.name + ' from the site…', title: 'Remove from the site…',
+          onClick: () => after_('site-set', { profile: p.name, removeCpus: [x.name] }, 'Removed: ' + x.name + '.') })])),
+      h('p', { class: 'mt-3' }, d.agentWrites.length ? 'An AI agent may write: ' + d.agentWrites.map(plain).join(', ') + '. Only the file changes this.' : 'An AI agent may write nothing. Only the file changes this.'),
+      p.readOnly ? hint('This profile is read-only: the page does not change it. A person removes the lock in the file.', { class: 'hint mt-3' }) : [
+        h('div', { class: 'stack mt-4' }, [field('Description', e, 'description', { maxlength: 200 }), field('Time to wait', e, 'timeout', { hint: 'For each CPU without its own', term: 'timeout' }),
+          tick('Report answers against the protocol', e, 'reports', { term: 'anomalyReports' }), tick('Refuse every change of this site', e, 'lock', { term: 'siteLock' })]),
+        h('div', { class: 'row mt-3' }, [button('Save…', save), store.info.site === p.name ? null
+          : button('Delete…', async () => { const r = await edit('site-remove', { profile: p.name }, 'Deleted: the site ' + p.name + '.'); if (r.code === 0) { f.profile = null; } })])]] : null,
+    t.edit.error ? problem(t.edit) : null, after(one)];
+};
+
+const Profile = () => {
+  const list = sites.result ? sites.result.profiles : [];
+  const p = f.profile && list.find((x) => x.name === f.profile);
+  return [
+    h('div', { class: 'row mb-3' }, [button('Add a site', saveSite, { prependIcon: icons.add }), c('VSpacer'), hint('Each profile is a file of this computer.')]),
+    sites.error && !sites.result ? problem(sites, loadSites) : null,
+    split(!sites.result ? progress('Reading the list…') : !list.length ? h('div', { class: 'pane' }, empty('No site yet', 'A site names the CPUs of one place, for example of one customer.'))
+      : c('VTable', { class: 'pane flush', hover: true, fixedHeader: list.length > 12, height: list.length > 12 ? 520 : undefined }, () => [
+        h('thead', {}, h('tr', {}, ['Name', 'Description', 'CPUs', 'Changes', 'At each start'].map((x) => h('th', { scope: 'col' }, x)))),
+        h('tbody', {}, list.map((x) => h('tr', { key: x.name, class: ['pick', f.profile === x.name ? 'picked' : ''], 'data-name': x.name, ...press(() => choose(x.name)) }, [
+          h('td', { class: 'strong' }, device(x.name)), h('td', {}, x.error ? state('error', 'not valid') : device(x.description || '')), h('td', {}, plain(x.cpus)),
+          h('td', {}, x.error ? '' : x.readOnly ? 'read-only' : 'ask first'), h('td', {}, x.default ? state('ok', 'opens') : '')])))]),
+    p ? Detail(p) : null, () => { f.profile = null; }),
+    sites.result ? facts([['Directory of the profiles', h('span', { class: 'mono wrap' }, sites.result.directory)]]) : null];
+};
+
+const LOADS = { session: () => { s.timeout = store.info.timeout.value || ''; loadSites(); }, profiles: loadSites, agent: () => t.skills.result || list(), terminal: () => t.describe.result || t.describe.go('describe', {}), about: () => t.version.result || t.version.go('version', {}) };
 
 export const Settings = {
   setup() {
@@ -106,13 +220,13 @@ export const Settings = {
     });
     let loaded = null;
     return () => {
-      const at = TABS.some(([id]) => id === store.route.tab) ? store.route.tab : 'agent';
+      const at = store.route.tab;
       if (loaded !== at) {
         loaded = at;
         LOADS[at]();
       }
-      return view('Settings', 'How other programs of this computer use this one, and about the program. Nothing here reaches a CPU.', null, [
-        tabs(at, TABS, tab), h('div', { role: 'tabpanel', key: at }, at === 'agent' ? Agent() : at === 'terminal' ? Terminal() : About())]);
+      return view('Settings', 'This session, the sites, and how other programs of this computer use this one. Nothing here reaches a CPU.', null, [
+        tabs(at, TABS.settings, tab), h('div', { role: 'tabpanel', key: at }, at === 'session' ? Session() : at === 'profiles' ? Profile() : at === 'agent' ? Agent() : at === 'terminal' ? Terminal() : About())]);
     };
   }
 };

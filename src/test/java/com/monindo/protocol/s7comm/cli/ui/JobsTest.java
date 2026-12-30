@@ -99,11 +99,11 @@ class JobsTest {
     }
 
     private String read(String cpu) throws IOException {
-        return jobs.start(operation("info"), Map.of("cpu", cpu));
+        return jobs.start(operation("info"), Map.of("cpu", cpu), 1L);
     }
 
     private String write() throws IOException {
-        return jobs.start(operation("write"), Map.of("cpu", "a", "address", "x", "values", List.of("1")));
+        return jobs.start(operation("write"), Map.of("cpu", "a", "address", "x", "values", List.of("1")), 1L);
     }
 
     private Map<?, ?> job(String id) {
@@ -154,9 +154,9 @@ class JobsTest {
         String one = planned();
         String two = planned();
         assertThat(sent).hasValue(0);
-        String first = jobs.send(one).orElseThrow();
-        String second = jobs.send(two).orElseThrow();
-        assertThat(jobs.send(one)).isEmpty();
+        String first = jobs.send(one, 1L).orElseThrow();
+        String second = jobs.send(two, 1L).orElseThrow();
+        assertThat(jobs.send(one, 1L)).isEmpty();
         await(() -> sending.get() == 1);
         assertThat(job(second).get("state")).isEqualTo("waiting");
         assertThat(jobs.cancel(first)).isFalse(); // It is on its way.
@@ -170,17 +170,17 @@ class JobsTest {
     void anotherQuestionOrAnOldPlanSendsNothing() throws Exception {
         String plan = planned();
         question = "write 2";
-        String id = jobs.send(plan).orElseThrow();
+        String id = jobs.send(plan, 1L).orElseThrow();
         await(() -> job(id).get("state").equals("done"));
         assertThat((String) job(id).get("error")).contains("not the one that you confirmed");
         String old = planned();
         now.updateAndGet(t -> t.plus(Jobs.PLAN_TTL).plusSeconds(1));
-        assertThat(jobs.send(old)).isEmpty();
+        assertThat(jobs.send(old, 1L)).isEmpty();
         String forgotten = planned();
         jobs.forget(forgotten);
         jobs.forget("unknown");
-        assertThat(jobs.send(forgotten)).isEmpty();
-        assertThat(jobs.send(null)).isEmpty();
+        assertThat(jobs.send(forgotten, 1L)).isEmpty();
+        assertThat(jobs.send(null, 1L)).isEmpty();
         assertThat(sent).hasValue(0);
     }
 
@@ -237,7 +237,7 @@ class JobsTest {
             done.countDown();
             return 0;
         }, UiSession.plain("1", dir), files, clock, trace::add);
-        many.start(operation("watch"), Map.of("cpu", "a", "addresses", List.of("x")));
+        many.start(operation("watch"), Map.of("cpu", "a", "addresses", List.of("x")), 1L);
         done.await();
         Map<String, Object> d = many.events(0, Duration.ZERO);
         assertThat(d).containsEntry("lost", true);
@@ -266,19 +266,19 @@ class JobsTest {
                 return 4;
             }
         }, UiSession.plain("1", dir), files, clock, trace::add);
-        String id = failing.start(operation("info"), Map.of("cpu", "a"));
+        String id = failing.start(operation("info"), Map.of("cpu", "a"), 1L);
         done.await();
         await(() -> "done".equals(state(failing, id).get("state")));
         assertThat(state(failing, id).get("hints")).isEqualTo(List.of("PUT_GET_OFF"));
         failing.close(Duration.ofSeconds(5));
         // A runner that knows no cause gives an empty list.
-        String plain = jobs.start(operation("info"), Map.of("cpu", "a"));
+        String plain = jobs.start(operation("info"), Map.of("cpu", "a"), 1L);
         assertThat(state(jobs, plain).get("hints")).isEqualTo(List.of());
     }
 
     @Test
     void theEndWaitsForAChangeThenInterrupts() throws Exception {
-        String id = jobs.send(planned()).orElseThrow();
+        String id = jobs.send(planned(), 1L).orElseThrow();
         await(() -> sending.get() == 1);
         jobs.close(Duration.ofMillis(50));
         assertThat(trace).anyMatch(l -> l.contains("did not end in"));
@@ -289,12 +289,15 @@ class JobsTest {
     }
 
     private Prepared prepared(String operation, Map<String, Object> given, UiSession session) throws IOException {
-        return Prepared.of(operation(operation), given, "0".repeat(32), session, files, (cpu, port) -> java.util.Optional.empty());
+        return Prepared.of(operation(operation), given, "0".repeat(32), session, session.site(), files, (cpu, port) -> java.util.Optional.empty());
     }
 
     private static UiSession session(String profile) {
-        return new UiSession(profile, profile, java.util.Set.of(), null, "1", false, Map.of(), java.util.Optional.of(Path.of("/secret/ca.pem")),
-                java.util.Optional.of("4s"), true, List.of(Path.of("/secret/line.json")), dir);
+        OpenSite none = OpenSite.none(true, null);
+        OpenSite open = new OpenSite(1, true, profile, profile, none.settings(), java.util.Set.of(), null, java.util.Optional.of("4s"), true,
+                "start");
+        return new UiSession(open, UiSession.plain("1", dir).sites(), "1", false, Map.of(),
+                java.util.Optional.of(Path.of("/secret/ca.pem")), List.of(Path.of("/secret/line.json")), dir);
     }
 
     @Test
@@ -353,10 +356,10 @@ class JobsTest {
     void aRunningCommandGetsTheAnswerToItsOwnQuestionOnly() throws Exception {
         List<Object> answers = new CopyOnWriteArrayList<>();
         Jobs many = asking(answers, "press");
-        String id = many.start(operation("cpu"), Map.of("cpu", "press", "action", "stop"));
+        String id = many.start(operation("cpu"), Map.of("cpu", "press", "action", "stop"), 1L);
         await(() -> state(many, id).get("asking") != null);
         Object first = state(many, id).get("asking");
-        String other = many.start(operation("undo"), Map.of());
+        String other = many.start(operation("undo"), Map.of(), 1L);
         assertThat(state(many, other).get("state")).isEqualTo("waiting"); // One change at a time.
         assertThat(many.answer(id, "wrong", true, "press")).isPresent();
         assertThat(many.answer(id, first, true, "tank").orElseThrow()).contains("press");
@@ -387,7 +390,7 @@ class JobsTest {
                 return 6;
             }
         }, UiSession.plain("1", dir), files, clock, trace::add);
-        String id = many.start(operation("probe-write"), Map.of("cpu", "a"));
+        String id = many.start(operation("probe-write"), Map.of("cpu", "a"), 1L);
         await(() -> state(many, id).get("asking") != null);
         assertThat(many.answer(id, state(many, id).get("asking"), true, null)).isEmpty();
         await(() -> done.size() == 1);
@@ -422,12 +425,97 @@ class JobsTest {
                 return 6;
             }, UiSession.plain("1", dir), files, clock, trace::add);
             SessionFiles.Item plan = files.upload("p.json", new java.io.ByteArrayInputStream(new byte[] {'{', '}'}));
-            String id = many.start(operation("checkout"), Map.of("plan", plan.id()));
+            String id = many.start(operation("checkout"), Map.of("plan", plan.id()), 1L);
             await(() -> state(many, id).get("asking") != null);
             assertThat(many.answer(id, state(many, id).get("asking"), true, null)).isEmpty();
             await(() -> state(many, id).get("state").equals("done"));
             assertThat(state(many, id).get("attention")).as(d.getKey()).isEqualTo(d.getValue());
             many.close(Duration.ofSeconds(5));
+        }
+    }
+
+    private static OpenSite site(String name) {
+        return new OpenSite(0, true, name, name, OpenSite.none(true, null).settings(), java.util.Set.of(), null, java.util.Optional.empty(),
+                false, "start");
+    }
+
+    @Test
+    void aTaskOnACpuKeepsTheSiteOpen() throws Exception {
+        String id = read("a");
+        await(() -> running.get() == 1);
+        assertThat(jobs.open(site("b"), false, Duration.ofSeconds(5))).containsExactly(id);
+        assertThat(jobs.site().name()).isNull();
+        assertThat(jobs.open(site("b"), true, Duration.ofSeconds(5))).isEmpty();
+        assertThat(job(id).get("state")).isEqualTo("cancelled");
+        assertThat(jobs.site().name()).isEqualTo("b");
+        // The request of a page that did not see the change.
+        assertThatThrownBy(() -> read("a")).isInstanceOf(Jobs.SiteException.class).hasMessageContaining("Nothing was sent");
+        assertThatThrownBy(() -> jobs.start(operation("info"), Map.of("cpu", "a"), null)).isInstanceOf(Jobs.SiteException.class);
+        assertThat(job(jobs.start(operation("info"), Map.of("cpu", "a"), 2L)).get("site")).isEqualTo("b");
+    }
+
+    @Test
+    void aPlanEndsWithItsSiteAndASentChangeIsNeverCut() throws Exception {
+        String old = planned();
+        assertThat(jobs.open(site("b"), false, Duration.ofSeconds(5))).isEmpty();
+        assertThat(jobs.send(old, 2L)).isEmpty();
+        assertThatThrownBy(() -> jobs.send(old, 1L)).isInstanceOf(Jobs.SiteException.class);
+        assertThat(sent).hasValue(0);
+
+        String id = jobs.start(operation("write"), Map.of("cpu", "a", "address", "x", "values", List.of("1")), 2L);
+        await(() -> job(id).get("state").equals("done"));
+        assertThat(job(id).get("planned")).isEqualTo("asks");
+        String send = jobs.send(job(id).get("plan"), 2L).orElseThrow();
+        assertThat(job(id).get("planned")).isEqualTo("sent");
+        await(() -> sending.get() == 1);
+        assertThat(jobs.open(site("c"), true, Duration.ofMillis(50))).containsExactly(send);
+        assertThat(jobs.site().name()).isEqualTo("b");
+        free.release();
+        await(() -> job(send).get("state").equals("done"));
+        assertThat(sent).hasValue(1);
+        assertThat(jobs.open(site("c"), false, Duration.ofSeconds(5))).isEmpty();
+    }
+
+    @Test
+    void beforeTheChoiceOfASiteNoTaskReachesACpu() throws Exception {
+        AtomicInteger runs = new AtomicInteger();
+        UiSession plain = UiSession.plain("1", dir);
+        try (Jobs none = new Jobs((args, change, confirmer, stop, out, err) -> {
+            runs.incrementAndGet();
+            return 0;
+        }, new UiSession(OpenSite.none(false, null), plain.sites(), "1", false, Map.of(), java.util.Optional.empty(), List.of(), dir), files,
+                clock, trace::add)) {
+            for (Operations.Operation o : Operations.ALL) {
+                if (o.reaches()) {
+                    Map<String, Object> args = new java.util.HashMap<>();
+                    o.args().stream().filter(a -> a.required() && !Operations.FILES.contains(a.name())).forEach(a -> args.put(a.name(),
+                            a.kind() == com.monindo.protocol.s7comm.cli.args.Arguments.Kind.TEXTS ? List.of("x") : "x"));
+                    if (o.args().stream().noneMatch(a -> a.required() && Operations.FILES.contains(a.name()))) {
+                        assertThatThrownBy(() -> none.start(o, args, 1L)).as(o.name()).isInstanceOf(Jobs.SiteException.class);
+                    }
+                }
+            }
+            assertThat(runs).hasValue(0);
+            none.start(operation("site"), Map.of("list", true), null);
+            await(() -> runs.get() == 1);
+        }
+    }
+
+    @Test
+    void anUndoThatDoesNotEndWellStaysUntilThePersonReadIt() throws Exception {
+        try (Jobs one = new Jobs((args, change, confirmer, stop, out, err) -> confirmer.ask(question("back")).orElse(false) ? 6 : 5,
+                UiSession.plain("1", dir), files, clock, trace::add)) {
+            String id = one.start(operation("undo"), Map.of(), 1L);
+            await(() -> state(one, id).get("asking") != null);
+            one.answer(id, state(one, id).get("asking"), true, state(one, id).get("question") instanceof Map<?, ?> q ? q.get("name") : null);
+            await(() -> "done".equals(state(one, id).get("state")));
+            assertThat(state(one, id).get("attention")).isEqualTo(true);
+            assertThat(String.valueOf(state(one, id).get("agreed"))).contains("back");
+            String no = one.start(operation("undo"), Map.of(), 1L);
+            await(() -> state(one, no).get("asking") != null);
+            one.answer(no, state(one, no).get("asking"), false, null);
+            await(() -> "done".equals(state(one, no).get("state")));
+            assertThat(state(one, no).get("attention")).isEqualTo(false);
         }
     }
 }

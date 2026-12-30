@@ -89,6 +89,16 @@ final class Operations {
             outputs = List.copyOf(outputs);
         }
 
+        /** Whether the command can reach a CPU. A simulated CPU is of this computer. */
+        boolean reaches() {
+            return knows("timeout") || name.equals("undo");
+        }
+
+        /** Whether it reads until somebody stops it, so that a stop loses nothing. */
+        boolean live() {
+            return command.contains("watch");
+        }
+
         /** Whether the command may change something. */
         boolean change() {
             return mode != Mode.READ;
@@ -127,8 +137,12 @@ final class Operations {
     /** The operations. */
     static final List<Operation> ALL = List.of(
             plain("site", Mode.READ, text(PROFILE, false, ""), flag("list", "--list")),
+            sites("add", text(PROFILE, true, ""), flag("replace", "--replace")),
+            sites("set", text(PROFILE, true, ""), flag("noReports", "--no-anomaly-reports"),
+                    many("removeCpus", false, "", 256, "--remove-cpu")),
+            of("site-use", List.of("site", "use"), Mode.ASK, List.of(text(PROFILE, false, ""), flag("none", "--none"))),
+            of("site-remove", List.of("site", "remove"), Mode.ASK, List.of(text(PROFILE, true, ""))),
             plain("version", Mode.READ), new Operation("describe", List.of("describe"), List.of(), Mode.READ, Format.DOCUMENT, List.of(), List.of()),
-           
             new Operation("completion", List.of("completion"), List.of(), Mode.READ, Format.TEXT, List.of(), List.of()),
             cpus("doctor", Mode.READ), cpus("survey", Mode.READ, texts("cpus", false, "", 256))
                     .with(new Output("--snapshots", "", "snapshots", false)),
@@ -226,6 +240,13 @@ final class Operations {
     private static Operation server(String name, List<String> command, Arg... args) {
         return of(name, command, Mode.SERVE, List.of(word("bind", "--bind"), option("port", Kind.INTEGER, "--port", "", 0, 65_535),
                 LENGTH), List.of(args));
+    }
+
+    /** A change of a site profile. The arguments have names of their own: these are settings of the file, not of the task. */
+    private static Operation sites(String action, Arg... args) {
+        return of("site-" + action, List.of("site", action), Mode.ASK, List.of(args), List.of(word("description", "--description"),
+                duration("siteTimeout", "--timeout", ""), flag("reports", "--anomaly-reports"), flag("lock", "--read-only"),
+                many("cpuLines", false, "", 256, "--cpu")));
     }
 
     private static Operation skills(String action) {

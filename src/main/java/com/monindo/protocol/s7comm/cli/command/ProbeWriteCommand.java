@@ -136,7 +136,7 @@ public final class ProbeWriteCommand extends BaseCommand {
         Target plus = session.target(target);
         // After Ctrl+C: the way back of each target, or a start with its waits. The time of a request counts several times.
         Duration limit = target.timeout().multipliedBy(10).plusMinutes(1);
-        try (ProbeRun run = new ProbeRun(console(), NAME, target.host() + ":" + target.port(), options.reports());
+        try (ProbeRun run = new ProbeRun(console(), NAME, target.host() + ":" + target.port(), options.reports(target.site()));
                 Stop stop = new Stop(console(), limit, "stopping: putting the values before back");
                 ProbeLink link = new ProbeLink(console(), run, target)) {
             run.setting("splitWrites", split);

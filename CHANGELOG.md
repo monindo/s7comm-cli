@@ -2,6 +2,28 @@
 
 The most important changes of each version, the most recent first.
 
+## 0.2.2 - 2026-12-30
+
+- `ui` without a CPU on the command line, a site profile or a default site now asks for the site. It connects to no CPU before you choose.
+- The name of the site in the bar changes the site. You can save the CPUs of the page to a site profile. Each such write asks first.
+- `ui` keeps the theme, the help panel, the interval of Live, and the last sites and CPUs for the next start.
+- `ui` has the new views Checks and Compare. A table names each value to write back when a check did not put it back.
+- Watch and each CPU let you choose the interval. A value older than 30 seconds says so. A button saves all files of a task as one archive.
+- New options of `ui`: `--open` opens the browser, `--listen` sets a local address and port, and `--idle` stops an unused program.
+- `ui` also takes `--duration` as another name of `--for`, and has a Quit button. A new guide shows how to start it from the menu.
+- New commands: `site list`, `site show`, `site add`, `site set`, `site use` and `site remove`.
+- `site use` sets a default site. A command without `--site` and without `S7_SITE` then takes it. `mcp` never takes it.
+- A profile named like a new `site` command, such as `list`, now needs `s7 site show`.
+- A site profile can have `description`, `timeout` and `anomalyReports`. An older version refuses a profile with one of them.
+- `checkout`: in JSON, a step whose value is not back has `notBack`, with the target and the value before.
+- `ui` takes a file whose name has `(`, `)`, `!`, `~`, `*` or `'`, such as `plan (1).json`. Before, the page refused it.
+- An I/O thread that ends on an error now gives a `HANDLER_ERROR` event. Before, its connections closed without an event.
+- Security: a change of the site stops the live values and drops waiting plans. The program refuses a request made for another site.
+- Security: `s7 site` and the page never write a certificate, a password or what an agent may write. They never remove `readOnly`.
+- Security: `ui --open` does not put the key of the page in the arguments of a process.
+- Security: in `plus sim`, an S7comm-plus subscription keeps one timer. Before, a client could make timers pile up without a bound.
+- Security: the agent skill now tells an agent to give `--site` always, because the default site can be another plant.
+
 ## 0.2.1 - 2026-12-26
 
 - `ui`: the page is now built around the site and its CPUs, not around the commands. A CPU has the tabs Overview, Values,

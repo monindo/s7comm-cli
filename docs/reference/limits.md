@@ -19,9 +19,9 @@ Reference. `s7 describe` gives the same list in JSON.
 | output of a serve source | 64 KiB | Fixed |
 | entries of allowFrom, and of --metrics-allow-from | 32 | Fixed |
 | mcp: result before it goes to a file | 256 KiB | Fixed |
-| ui: operations that run at one time | 8, and 3 for one CPU | Fixed |
+| ui: tasks that run at one time | 8, and 3 for one CPU | Fixed |
 | ui: changes that are sent at one time | 1 | Fixed |
-| ui: operations that wait, and that ended | 64 each | Fixed |
+| ui: tasks that wait, and that ended | 64 each | Fixed |
 | ui: simulated CPUs and servers that run at one time | 4 | Fixed |
 | ui: time to answer a question, and to send a plan | 5 minutes | Fixed |
 | ui: size of one file from the browser | 64 MiB | Fixed |

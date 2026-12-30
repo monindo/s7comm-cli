@@ -16,7 +16,7 @@ options with `--live`. An option replaces the setting of the site profile.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--site` | `S7_SITE` in the environment | Site profile: its name, or the path of a JSON file |
+| `--site` | `S7_SITE` in the environment, then the default site | Site profile: its name, or the path of a JSON file |
 | `--port` | 102 | TCP port |
 | `--rack` | 0 | Rack of the CPU |
 | `--slot` | 1 | Slot of the CPU |
@@ -173,6 +173,53 @@ options of the commands that talk to a CPU, for the CPUs that are not in the sit
 `s7 site PROFILE` checks a site profile, and shows its CPUs and addresses. Without a profile, or with `--list`, it lists the profiles.
 See [Site profiles](site-profiles.md).
 
+The commands below make and change the profiles of the configuration directory. They keep the parts of the file that you do not name.
+They never write a certificate, a key, a password or what an AI agent may write: change the file for these.
+
+## site list
+
+`s7 site list` lists the profiles, and marks the default one.
+
+## site show
+
+`s7 site show PROFILE` does the same as `s7 site PROFILE`. Use it for a profile whose name is a word of this command, such as `list`.
+
+## site add
+
+`s7 site add PROFILE` makes a profile. It asks before it replaces one.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--cpu` | None | A CPU: `NAME=HOST`, then a space before each `KEY=VALUE`. The keys are `port`, `rack`, `slot`, `type`, `tsaps`, `timeout` and `user`. Can be repeated |
+| `--description` | None | One line about the site |
+| `--timeout` | None | The time to wait for each CPU that has no time of its own |
+| `--anomaly-reports` | Off | Print a report when a CPU of the site answers against the protocol. With `no-` before its name, the option switches the setting off |
+| `--read-only` | Off | Refuse every change of the CPUs, and every change of the profile by this command. To remove this lock, change the file |
+| `--replace` | Off | Replace the profile of the same name, with everything in it |
+| `--yes` | Off | Replace without a question |
+
+```bash
+s7 site add plant --description "Hall 3" --cpu "press=192.0.2.10 slot=2" --cpu tank=192.0.2.11
+```
+
+## site set
+
+`s7 site set PROFILE` changes a profile. It takes `--cpu`, `--description`, `--timeout`, `--anomaly-reports` and `--read-only` of
+`site add`. An empty value removes a setting. For a CPU of the profile, `--cpu` changes only the keys that you give.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--remove-cpu` | None | Remove a CPU with its addresses. Can be repeated |
+
+## site use
+
+`s7 site use PROFILE` sets the default site. A command without `--site` and without `S7_SITE` then takes this profile. `s7 mcp` never
+takes it. `--none` removes the default site.
+
+## site remove
+
+`s7 site remove PROFILE` deletes a profile, after a question. `--yes` deletes it without one. The audit trail stays.
+
 ## sim
 
 `s7 sim` simulates a CPU until Ctrl+C.
@@ -209,10 +256,13 @@ See [Site profiles](site-profiles.md).
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--site` | `S7_SITE` | Site profile |
+| `--site` | `S7_SITE`, then the default site | Site profile. Without one, the page asks for the site |
 | `--port` | A free one | TCP port of the page, on 127.0.0.1 |
+| `--listen` | None | The address and the TCP port of the page, in place of `--port`. Only an address of this computer: 127.0.0.1, [::1] or localhost |
+| `--open` | Off | Also open the page in the default browser of this computer |
 | `--read-only` | Off | Refuse every change |
-| `--for` | 24h | Longest time |
+| `--for`, `--duration` | 24h | Longest time |
+| `--idle` | None | Also stop when no page is open for this time, 1m or more. It never stops while a task or a simulated CPU runs |
 | `--cpu-port` | None | The TCP port of HOST. Default: 102 |
 | `--rack` | None | The rack of HOST. Default: 0 |
 | `--slot` | None | The slot of HOST. Default: 1 |

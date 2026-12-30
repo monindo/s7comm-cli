@@ -56,7 +56,11 @@ public final class CheckoutCommand extends BaseCommand {
     }
 
     /** The result of one step. An error is a step that did not come to its comparison. */
-    record Outcome(String step, boolean passed, boolean error, String detail, double seconds) {
+    record Outcome(String step, boolean passed, boolean error, String detail, double seconds, Map<String, Object> notBack) {
+
+        Outcome(String step, boolean passed, boolean error, String detail, double seconds) {
+            this(step, passed, error, detail, seconds, null);
+        }
     }
 
     /** A step with its values in the CPU. The {@code failure} says why there are none. */
@@ -167,7 +171,9 @@ public final class CheckoutCommand extends BaseCommand {
         } catch (S7Exception e) {
             return new Outcome(result.step(), false, true, "THE VALUE BEFORE IS NOT BACK in " + Text.oneLine(
                     r.write().label()) + ", it was " + ValueText.text(r.write().count(), before) + ": "
-                    + Text.oneLine(e.getMessage()) + "; " + result.detail(), seconds(start));
+                    + Text.oneLine(e.getMessage()) + "; " + result.detail(), seconds(start), Map.of("cpu",
+                    Text.oneLine(r.write().target().name()), "target", Text.oneLine(r.write().label()), "before",
+                    ValueText.text(r.write().count(), before), "reason", Text.oneLine(e.getMessage())));
         }
     }
 
@@ -200,6 +206,9 @@ public final class CheckoutCommand extends BaseCommand {
             m.put("result", word(o));
             m.put("detail", o.detail());
             m.put("seconds", Math.round(o.seconds() * 1000) / 1000.0);
+            if (o.notBack() != null) {
+                m.put("notBack", o.notBack());
+            }
             list.add(m);
         }
         Map<String, Object> d = document("checkout");

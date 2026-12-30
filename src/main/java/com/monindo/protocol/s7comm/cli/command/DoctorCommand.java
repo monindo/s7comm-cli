@@ -92,7 +92,7 @@ public final class DoctorCommand extends BaseCommand {
         check("site profile", () -> {
             Optional<SiteProfile> p = options.profile(console());
             p.ifPresent(found::add);
-            return p.map(x -> x.name() + ", " + x.cpus().size() + " CPU(s)").orElse("none; give --site, or set S7_SITE");
+            return p.map(x -> x.name() + ", " + x.cpus().size() + " CPU(s)").orElse("none; give --site, set S7_SITE, or choose one with 's7 site use'");
         });
         if (!found.isEmpty()) {
             check("changes", () -> SafetyGate.lock(console(), false, Optional.of(found.get(0)))

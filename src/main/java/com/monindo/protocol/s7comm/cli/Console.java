@@ -2,12 +2,14 @@ package com.monindo.protocol.s7comm.cli;
 
 import java.io.InputStream;
 import java.io.PrintWriter;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -23,9 +25,11 @@ import java.util.function.Supplier;
  * @param lock     why every change is refused, or empty
  * @param session  the random identifier of the run in the audit trail
  * @param stop     asks this run alone to stop, or empty when only the end of the process does
+ * @param browser  opens the page of a directory in the browser of the person, and tells whether it started
  */
 public record Console(Consumer<String> data, Consumer<String> note, boolean terminal, Confirmer confirm,
-        Supplier<InputStream> in, Map<String, String> env, Via via, Optional<String> lock, String session, Optional<StopSignal> stop) {
+        Supplier<InputStream> in, Map<String, String> env, Via via, Optional<String> lock, String session, Optional<StopSignal> stop,
+        Predicate<Path> browser) {
 
     /** Who runs a command. */
     public enum Via {
@@ -51,13 +55,13 @@ public record Console(Consumer<String> data, Consumer<String> note, boolean term
         env = Map.copyOf(env);
     }
 
-    /** The console of a run on the command line. */
+    /** The console of a run on the command line. It opens no browser: see {@link #withBrowser}. */
     public static Console of(PrintWriter out, PrintWriter err, boolean terminal, Confirmer confirm,
             Supplier<InputStream> in, Map<String, String> env) {
         return new Console(text -> {
             out.print(text);
             out.flush();
-        }, err::println, terminal, confirm, in, env, Via.CLI, Optional.empty(), newSession(), Optional.empty());
+        }, err::println, terminal, confirm, in, env, Via.CLI, Optional.empty(), newSession(), Optional.empty(), p -> false);
     }
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -69,12 +73,18 @@ public record Console(Consumer<String> data, Consumer<String> note, boolean term
     /** The console of one command that a server of this command runs: it has its own output, and its own session. */
     public Console child(PrintWriter out, PrintWriter err, Confirmer answer, Via who, Optional<String> refusal) {
         Console c = of(out, err, false, answer, InputStream::nullInputStream, env);
-        return new Console(c.data(), c.note(), false, answer, c.in(), env, who, lock.or(() -> refusal), c.session(), Optional.empty());
+        return new Console(c.data(), c.note(), false, answer, c.in(), env, who, lock.or(() -> refusal), c.session(), Optional.empty(),
+                c.browser());
     }
 
     /** The same console, for a run that this signal stops. */
     public Console stoppedBy(StopSignal signal) {
-        return new Console(data, note, terminal, confirm, in, env, via, lock, session, Optional.of(signal));
+        return new Console(data, note, terminal, confirm, in, env, via, lock, session, Optional.of(signal), browser);
+    }
+
+    /** The same console, for a run that can open a browser. */
+    public Console withBrowser(Predicate<Path> opener) {
+        return new Console(data, note, terminal, confirm, in, env, via, lock, session, stop, opener);
     }
 
     /** The same console with one more environment variable, or without it when the value is {@code null}. */
@@ -85,7 +95,7 @@ public record Console(Consumer<String> data, Consumer<String> note, boolean term
         } else {
             m.put(name, value);
         }
-        return new Console(data, note, terminal, confirm, in, m, via, lock, session, stop);
+        return new Console(data, note, terminal, confirm, in, m, via, lock, session, stop, browser);
     }
 
     /** An environment variable; a blank one is as good as none. */

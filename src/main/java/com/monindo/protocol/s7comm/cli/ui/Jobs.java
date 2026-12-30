@@ -74,6 +74,9 @@ final class Jobs implements AutoCloseable {
 
     private enum State { WAITING, RUNNING, DONE, CANCELLED }
 
+    /** A plan waits for the person, was sent, or was dropped. */
+    private enum Planned { ASKS, SENT, DROPPED }
+
     private record Plan(Job job, Question question, Instant expires) {
     }
 
@@ -89,6 +92,7 @@ final class Jobs implements AutoCloseable {
         private final StopSignal signal = new StopSignal();
         private final Deque<String> log = new ArrayDeque<>();
         private final Plan sends;
+        private final OpenSite site;
         private State state = State.WAITING;
         private Thread thread;
         private boolean stopped;
@@ -102,20 +106,30 @@ final class Jobs implements AutoCloseable {
         private Boolean answer;
         /** Whether the person confirmed a change: from then on, an interruption can leave it in the middle. */
         private boolean confirmed;
+        /** What the person confirmed during the run. */
+        private Question agreed;
         /** Whether the result must stay until the person read it. */
         private boolean attention;
         private List<SessionFiles.Item> files = List.of();
         /** The names of the likely causes of its failure. */
         private volatile List<String> hints = List.of();
+        /** What became of its plan, or {@code null} without a plan. */
+        private Planned planned;
         private Instant started;
         private Instant ended;
 
-        Job(String id, Operations.Operation operation, Prepared prepared, Plan sends) {
+        Job(String id, Operations.Operation operation, Prepared prepared, Plan sends, OpenSite site) {
+            this.site = site;
             this.id = id;
             this.operation = operation;
             this.prepared = prepared;
             this.cpu = prepared.cpu();
             this.sends = sends;
+        }
+
+        /** The TCP port of its request, or {@code null}. */
+        String port() {
+            return prepared.args().stream().filter(a -> a.startsWith("--port=")).findFirst().map(a -> a.substring(7)).orElse(null);
         }
 
         /** Whether it can change something while it runs. */
@@ -143,8 +157,12 @@ final class Jobs implements AutoCloseable {
             m.put("job", id);
             m.put("operation", operation.name());
             m.put("cpu", cpu);
+            m.put("site", site.name());
+            m.put("port", port());
             m.put("sends", sends != null);
             m.put("state", state.name().toLowerCase(java.util.Locale.ROOT));
+            m.put("stops", stopped && state == State.RUNNING);
+            m.put("planned", planned == null ? null : planned.name().toLowerCase(java.util.Locale.ROOT));
             m.put("command", prepared.line());
             m.put("started", started == null ? null : started.toString());
             m.put("ended", ended == null ? null : ended.toString());
@@ -153,14 +171,15 @@ final class Jobs implements AutoCloseable {
             m.put("hints", hints);
             m.put("result", result != null);
             m.put("plan", plan);
-            m.put("question", question == null ? null : question());
+            m.put("question", question == null ? null : question(question));
+            m.put("agreed", attention && agreed != null ? question(agreed) : null);
             m.put("asking", asking);
             m.put("attention", attention);
             m.put("files", files.stream().map(SessionFiles.Item::json).toList());
             return m;
         }
 
-        private Map<String, Object> question() {
+        private static Map<String, Object> question(Question question) {
             List<Object> items = new ArrayList<>();
             for (Question.Item i : question.items()) {
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -189,9 +208,13 @@ final class Jobs implements AutoCloseable {
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition news = lock.newCondition();
     private final Condition answers = lock.newCondition();
+    private final Condition ends = lock.newCondition();
     private final Map<String, Job> jobs = new LinkedHashMap<>();
     private final Map<String, Plan> plans = new LinkedHashMap<>();
     private final Deque<Event> events = new ArrayDeque<>();
+    private OpenSite site;
+    /** Whether the site changes now: a task that reaches a CPU does not start. */
+    private boolean changing;
     private long eventSize;
     private long last;
     private boolean closed;
@@ -199,6 +222,7 @@ final class Jobs implements AutoCloseable {
     Jobs(UiServer.Runner runner, UiSession session, SessionFiles files, Clock clock, Consumer<String> trace) {
         this.runner = runner;
         this.session = session;
+        this.site = session.site().at(1);
         this.files = files;
         this.clock = clock;
         this.trace = trace;
@@ -222,19 +246,179 @@ final class Jobs implements AutoCloseable {
      * @throws IllegalArgumentException if an argument is not valid
      * @throws BusyException if too many jobs wait
      */
-    String start(Operations.Operation operation, Object arguments) throws IOException {
+    String start(Operations.Operation operation, Object arguments, Object epoch) throws IOException {
+        OpenSite open = site();
+        if (operation.name().equals("site-remove") && arguments instanceof Map<?, ?> m && open.name() != null
+                && open.name().equals(m.get(Operations.PROFILE))) {
+            throw new IllegalArgumentException("the site " + open.name() + " is open: open another one first");
+        }
         String id = random();
-        return add(new Job(id, operation, Prepared.of(operation, arguments, id, session, files, this::certificate), null));
+        Job job = new Job(id, operation, Prepared.of(operation, arguments, id, session, open, files,
+                (cpu, port) -> certificate(open, cpu, port)), null, open);
+        if (operation.reaches()) {
+            current(open, epoch);
+        }
+        return add(job);
     }
 
-    private static String key(String cpu, Object port) {
-        return (port == null ? "" : port) + " " + cpu;
+    /** A request for another site than the open one. The message is for the person. */
+    static final class SiteException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        SiteException(String message) {
+            super(message);
+        }
     }
 
-    private Optional<String> certificate(String cpu, Object port) {
+    /** The open site. */
+    OpenSite site() {
         lock.lock();
         try {
-            return Optional.ofNullable(trusted.get(key(cpu, port)));
+            return site;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private static void current(OpenSite open, Object epoch) {
+        if (!open.chosen()) {
+            throw new SiteException("choose a site first, or work without a site. Nothing was sent.");
+        }
+        if (!Long.valueOf(open.epoch()).equals(epoch)) {
+            throw new SiteException("the site changed in the meantime. Nothing was sent.");
+        }
+    }
+
+    /** The tasks that work now, for a question to the person: by default those that reach a CPU, without the live values. */
+    private List<Job> busy(boolean all) {
+        return jobs.values().stream().filter(j -> !j.ended() && (all || j.operation.reaches() && !j.operation.live())).toList();
+    }
+
+    /** The identifiers of all tasks that did not end. */
+    List<String> working() {
+        lock.lock();
+        try {
+            return busy(true).stream().map(j -> j.id).toList();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Opens another site. The live values stop, and each plan that waits is dropped. A change that is being sent is never cut.
+     *
+     * @param next the site
+     * @param stop whether to stop the tasks that work on a CPU
+     * @param wait the longest time to wait for their end
+     * @return the tasks that keep the site open, or an empty list when the site changed
+     */
+    List<String> open(OpenSite next, boolean stop, Duration wait) throws InterruptedException {
+        List<Job> ending;
+        lock.lock();
+        try {
+            List<Job> busy = busy(false);
+            if (changing || !busy.isEmpty() && !stop) {
+                return changing && busy.isEmpty() ? List.of("") : busy.stream().map(j -> j.id).toList();
+            }
+            changing = true;
+            ending = jobs.values().stream().filter(j -> !j.ended() && j.operation.reaches()).toList();
+        } finally {
+            lock.unlock();
+        }
+        try {
+            ending.forEach(j -> cancel(j.id));
+            return take(next, ending, wait);
+        } finally {
+            settled();
+        }
+    }
+
+    /** Waits for the end of the tasks, then takes the next site. It gives the tasks that still work. */
+    private List<String> take(OpenSite next, List<Job> ending, Duration wait) throws InterruptedException {
+        lock.lock();
+        try {
+            long left = wait.toNanos();
+            while (!closed && left > 0 && ending.stream().anyMatch(j -> !j.ended())) {
+                left = ends.awaitNanos(left);
+            }
+            List<String> still = ending.stream().filter(j -> !j.ended()).map(j -> j.id).toList();
+            if (still.isEmpty() && !closed) {
+                take(next);
+            }
+            return still;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The change of the site ended, well or not: tasks can start again. */
+    private void settled() {
+        lock.lock();
+        try {
+            changing = false;
+            schedule();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Takes a new open site, drops the plans of the old one, and tells every page. The caller has the lock. */
+    private void take(OpenSite next) {
+        List.copyOf(plans.keySet()).forEach(this::forget);
+        site = next.at(site.epoch() + 1);
+        event(null, "site", site.json(), 1_000);
+    }
+
+    /** Changes the settings of this session for the open site, and tells every page. */
+    void settings(Optional<String> timeout, boolean reports) {
+        lock.lock();
+        try {
+            site = site.with(timeout, reports, "session");
+            event(null, "site", site.json(), 1_000);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Reads the open site again after its profile changed. A plan that was made with the old profile does not count any more. */
+    private void changed(Job j, int code) {
+        if (code != 0 || !j.operation.name().startsWith("site-") || j.operation.name().equals("site-use")
+                || !site.saved() || !j.prepared.args().getLast().equals(site.name())) {
+            return;
+        }
+        try {
+            OpenSite next = session.sites().open(site.name());
+            take(next.with(site.timeout(), site.reports(), site.from()));
+        } catch (RuntimeException e) {
+            trace.accept("ui: the open site cannot be read again: " + Text.oneLine(String.valueOf(e.getMessage())));
+        }
+    }
+
+    private static String key(OpenSite open, String cpu, Object port) {
+        return open.key() + " " + (port == null ? "" : port) + " " + cpu;
+    }
+
+    /** The certificates that the person trusts in the open site, for a page that loads again. */
+    List<Object> trusted() {
+        lock.lock();
+        try {
+            List<Object> all = new ArrayList<>();
+            trusted.forEach((k, sha256) -> {
+                String[] words = k.split(" ", 3);
+                if (words[0].equals(site.key())) {
+                    all.add(Map.of("cpu", words[2], "port", words[1], "sha256", sha256));
+                }
+            });
+            return all;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Optional<String> certificate(OpenSite open, String cpu, Object port) {
+        lock.lock();
+        try {
+            return Optional.ofNullable(trusted.get(key(open, cpu, port)));
         } finally {
             lock.unlock();
         }
@@ -251,16 +435,14 @@ final class Jobs implements AutoCloseable {
         try {
             Job j = id instanceof String s ? jobs.get(s) : null;
             if (j == null || !j.operation.name().equals("plus-certificate") || j.result == null
-                    || session.certified().contains(j.cpu)) {
+                    || j.site.certified().contains(j.cpu)) {
                 return false;
             }
             Object shown = JsonReader.readObject(j.result).get("sha256");
             if (shown == null || !shown.equals(sha256)) {
                 return false;
             }
-            String port = j.prepared.args().stream().filter(a -> a.startsWith("--port=")).findFirst().map(a -> a.substring(7))
-                    .orElse(null);
-            trusted.put(key(j.cpu, port), String.valueOf(shown));
+            trusted.put(key(j.site, j.cpu, j.port()), String.valueOf(shown));
             return true;
         } catch (JsonException e) {
             return false;
@@ -326,7 +508,10 @@ final class Jobs implements AutoCloseable {
             }
             j.stopped |= closed; // The end of the page stops the command: it is not one that ended by itself.
             boolean yes = Boolean.TRUE.equals(j.answer) && !j.stopped;
-            j.confirmed |= yes && q.kind() != Question.Kind.CERTIFICATE;
+            if (yes && q.kind() != Question.Kind.CERTIFICATE) {
+                j.confirmed = true;
+                j.agreed = q;
+            }
             return yes;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -343,19 +528,27 @@ final class Jobs implements AutoCloseable {
     }
 
     /** Sends a plan that the person confirmed. Empty when the plan is unknown, used or expired: nothing is sent. */
-    Optional<String> send(Object plan) {
+    Optional<String> send(Object plan, Object epoch) {
         lock.lock();
         try {
+            current(site, epoch);
             Plan p = plan instanceof String id ? plans.remove(id) : null;
             if (p == null || p.expires().isBefore(clock.instant())) {
                 return Optional.empty();
             }
-            p.job().plan = null;
-            p.job().question = null;
-            return Optional.of(add(new Job(random(), p.job().operation, p.job().prepared, p)));
+            close(p, Planned.SENT);
+            return Optional.of(add(new Job(random(), p.job().operation, p.job().prepared, p, p.job().site)));
         } finally {
             lock.unlock();
         }
+    }
+
+    /** Takes the question from the job of a plan that is not open any more. */
+    private void close(Plan p, Planned end) {
+        p.job().plan = null;
+        p.job().question = null;
+        p.job().planned = end;
+        state(p.job());
     }
 
     /** Forgets a plan. */
@@ -364,8 +557,7 @@ final class Jobs implements AutoCloseable {
         try {
             Plan p = plans.remove(plan);
             if (p != null) {
-                p.job().question = null;
-                p.job().plan = null;
+                close(p, Planned.DROPPED);
             }
         } finally {
             lock.unlock();
@@ -375,8 +567,11 @@ final class Jobs implements AutoCloseable {
     private String add(Job job) {
         lock.lock();
         try {
+            if (job.operation.reaches() && (changing || job.site.epoch() != site.epoch())) {
+                throw new SiteException("the site changes now. Nothing was sent.");
+            }
             if (closed || jobs.values().stream().filter(j -> j.state == State.WAITING).count() >= Limits.UI_WAITING) {
-                throw new BusyException(Limits.UI_WAITING + " operations wait already. Try again later. Nothing was sent.");
+                throw new BusyException(Limits.UI_WAITING + " tasks wait already. Try again later. Nothing was sent.");
             }
             jobs.put(job.id, job);
             state(job);
@@ -390,7 +585,7 @@ final class Jobs implements AutoCloseable {
     /** Starts each job that may run now, in the order of the requests. */
     private void schedule() {
         for (Job j : List.copyOf(jobs.values())) {
-            if (j.state != State.WAITING || closed) {
+            if (j.state != State.WAITING || closed || changing && j.operation.reaches()) {
                 continue;
             }
             List<Job> running = jobs.values().stream().filter(r -> r.state == State.RUNNING).toList();
@@ -448,7 +643,7 @@ final class Jobs implements AutoCloseable {
         AtomicBoolean other = new AtomicBoolean();
         int code;
         try (PrintWriter o = new PrintWriter(out, true); PrintWriter e = new PrintWriter(err, true)) {
-            code = runner.run(j.prepared.args(), j.operation.change(), confirmer(j, asked, other), j.signal, o, e,
+            code = stale(j) ? stale(e) : runner.run(j.site, j.prepared.args(), j.operation.change(), confirmer(j, asked, other), j.signal, o, e,
                     causes -> j.hints = causes.stream().filter(Jobs::cause).limit(MAX_CAUSES).toList());
         } catch (RuntimeException e) {
             trace.accept("ui: " + Text.oneLine(String.valueOf(e)));
@@ -477,6 +672,16 @@ final class Jobs implements AutoCloseable {
             }
         }
         end(j, code, error, lines || out.overflow() || out.text().isBlank() ? null : result(j, out.text()), written, asked.get());
+    }
+
+    /** Whether the open site changed since the person confirmed this change, for example its profile gives another host now. */
+    private boolean stale(Job j) {
+        return j.sends != null && site().epoch() != j.site.epoch();
+    }
+
+    private static int stale(PrintWriter e) {
+        e.println("not sent: the site changed after your confirmation. Plan the change again.");
+        return NOTHING_SENT;
     }
 
     private String result(Job j, String text) {
@@ -518,6 +723,9 @@ final class Jobs implements AutoCloseable {
     /** Whether a person must read the result: a value, or a CPU, can be left as nobody wants it. */
     private static boolean attention(Job j) {
         boolean probe = j.operation.name().equals("probe-write");
+        if (j.confirmed && j.operation.name().equals("undo")) {
+            return j.code != 0; // The command tells no more: the page shows what the person confirmed.
+        }
         if (!j.confirmed || !probe && !j.operation.name().equals("checkout")) {
             return false;
         }
@@ -545,7 +753,9 @@ final class Jobs implements AutoCloseable {
             j.result = result;
             j.files = List.copyOf(written);
             j.attention = attention(j);
-            if (question != null && !j.stopped) {
+            changed(j, code);
+            ends.signalAll();
+            if (question != null && !j.stopped && j.site.epoch() == site.epoch()) {
                 Instant now = clock.instant();
                 plans.values().removeIf(p -> p.expires().isBefore(now));
                 if (plans.size() >= MAX_PLANS) {
@@ -553,6 +763,7 @@ final class Jobs implements AutoCloseable {
                     j.code = NOTHING_SENT;
                 } else {
                     j.plan = random();
+                    j.planned = Planned.ASKS;
                     j.question = question;
                     j.error = null;
                     plans.put(j.plan, new Plan(j, question, now.plus(PLAN_TTL)));
@@ -592,10 +803,10 @@ final class Jobs implements AutoCloseable {
     private void event(Job j, String kind, Object data, int size) {
         lock.lock();
         try {
-            if (!kind.equals("state") && (j.serves() || kind.equals("note"))) {
+            if (j != null && !kind.equals("state") && (j.serves() || kind.equals("note"))) {
                 j.log(data instanceof String s ? s : Json.write(data, false));
             }
-            events.add(new Event(++last, j.id, kind, data, size));
+            events.add(new Event(++last, j == null ? null : j.id, kind, data, size));
             eventSize += size;
             while (events.size() > Limits.UI_EVENTS || eventSize > Limits.UI_EVENT_CHARS && events.size() > 1) {
                 eventSize -= events.remove().size();
@@ -665,6 +876,16 @@ final class Jobs implements AutoCloseable {
         }
     }
 
+    /** The files that a job made. */
+    List<SessionFiles.Item> files(String id) {
+        lock.lock();
+        try {
+            return Optional.ofNullable(jobs.get(id)).map(j -> j.files).orElse(List.of());
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** The JSON document of a job that ended. */
     Optional<String> result(String id) {
         lock.lock();
@@ -694,6 +915,7 @@ final class Jobs implements AutoCloseable {
                 j.state = State.CANCELLED;
                 j.ended = clock.instant();
                 state(j);
+                ends.signalAll();
                 return true;
             }
             if (j.asking != null) {
@@ -717,6 +939,7 @@ final class Jobs implements AutoCloseable {
                 j.thread.interrupt();
             }
             j.stopped = true;
+            state(j);
             return true;
         } finally {
             lock.unlock();
@@ -760,7 +983,7 @@ final class Jobs implements AutoCloseable {
         }
         if (threads.stream().anyMatch(Thread::isAlive)) {
             threads.forEach(Thread::interrupt);
-            trace.accept("ui: an operation did not end in " + most.toSeconds() + " s: interrupted");
+            trace.accept("ui: a task did not end in " + most.toSeconds() + " s: interrupted");
         }
     }
 

@@ -6,7 +6,8 @@ import { ask, cancel, run } from '../api.js';
 import { icons } from '../icons.js';
 import { readFacts } from '../link.js';
 import { fileButton, fileField } from '../pickers.js';
-import { newCpu, open, say, store, tab } from '../store.js';
+import { ready } from '../sites.js';
+import { TABS, newCpu, open, say, store, tab } from '../store.js';
 import { entry } from '../values.js';
 
 const { h, reactive, onMounted, onUnmounted } = Vue;
@@ -47,10 +48,13 @@ function place(text) {
 }
 
 /** Adds the simulated CPU to the CPUs of the page, and opens it. */
-function show(j, entries) {
+async function show(j, entries) {
   const p = place((logs[j.job] || []).join('\n'));
   if (!p) {
     say('The simulated CPU did not say where it listens yet.', true);
+    return;
+  }
+  if (!await ready()) {
     return;
   }
   const link = { port: p.port, ...(p.certificate ? { certificate: p.certificate } : { slot: 1 }) };
@@ -102,7 +106,7 @@ const Running = () => {
     const p = place((logs[j.job] || []).join('\n'));
     return h('div', { key: j.job, class: 'server' }, [
       h('div', { class: 'row' }, [h('h3', {}, [KINDS[j.operation], p ? [' on ', h('span', { class: 'mono' }, p.host + ':' + p.port)] : null]),
-        running(j) ? state('ok', 'Runs') : j.code && j.state === 'done' ? state('error', 'Failed') : state('quiet', j.state === 'waiting' ? 'Waits' : 'Stopped'), c('VSpacer'),
+        running(j) ? state('ok', 'runs') : j.code && j.state === 'done' ? state('error', 'failed') : state('quiet', j.state === 'waiting' ? 'waits' : 'stopped'), c('VSpacer'),
         // The button comes when the simulated CPU said where it listens: before that, nothing can open it.
         running(j) && p && j.operation !== 'serve' ? button('Open as a CPU', () => show(j), { size: 'small', prependIcon: icons.right }) : null,
         running(j) ? button('Stop', () => cancel({ job: j.job }), { size: 'small', prependIcon: icons.stop }) : null]),
@@ -157,10 +161,10 @@ export const Simulate = {
     onMounted(poll);
     onUnmounted(() => clearInterval(timer));
     return () => {
-      const at = ['address', 'name', 'config'].includes(store.route.tab) ? store.route.tab : 'address';
+      const at = store.route.tab;
       return view('Simulate', 'Simulated CPUs on this computer, to try the page and your own programs without an installation.', null, [
         Running(),
-        tabs(at, [['address', 'By address'], ['name', 'By name'], ['config', 'Configuration', store.info.configs.length]], tab),
+        tabs(at, TABS.simulate.map(([id, text]) => [id, text, id === 'config' ? store.info.configs.length : 0]), tab),
         h('div', { role: 'tabpanel', key: at }, [at === 'address' ? ByAddress() : at === 'name' ? ByName() : Config(),
           hint('A simulated CPU refuses every write and every stop until you permit them. It ends with the program.', { class: 'hint mt-2' })])]);
     };

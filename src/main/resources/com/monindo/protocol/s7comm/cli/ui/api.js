@@ -3,7 +3,7 @@
 import { store } from './store.js';
 
 // These can change a CPU while they run. The person hears it before the page closes.
-const CHANGES = ['probe-write', 'checkout', 'undo', 'cpu', 'plus-cpu', 'clock-set'];
+export const CHANGES = ['probe-write', 'checkout', 'undo', 'cpu', 'plus-cpu', 'clock-set'];
 const waiting = new Map();
 const early = new Map();
 const mine = new Set();
@@ -44,7 +44,7 @@ async function finish(id) {
   waiting.delete(id);
   mine.delete(id);
   if (!job) {
-    w.done({ code: 1, error: 'the server does not know the operation any more', result: null });
+    w.done({ code: 1, error: 'the program does not know the task any more', result: null });
     return;
   }
   let result = null;
@@ -76,13 +76,30 @@ async function reload() {
   }
   store.jobs = Object.fromEntries(list.jobs.map((j) => [j.job, j]));
   last = list.last;
+  const info = await request('/api/info');
+  if (info.epoch) {
+    const { memory, ...open } = info;
+    onSite(open);
+  }
   for (const id of known) {
     finish(id);
   }
 }
 
+// Who takes a change of the open site: the page sets it.
+let onSite = () => {};
+export const followSite = (f) => { onSite = f; };
+
+/** Keeps a choice of the person from one start to the next. */
+export function remember(key, value) {
+  store.info.memory[key] = value;
+  ask('/api/memory', { [key]: value });
+}
+
 function take(e) {
-  if (e.kind === 'state') {
+  if (e.kind === 'site') {
+    onSite(e.data);
+  } else if (e.kind === 'state') {
     store.jobs[e.job] = e.data;
     finish(e.job);
   } else if (e.kind === 'line') {
@@ -100,7 +117,7 @@ function take(e) {
 /** Follows the jobs for the life of the page. */
 export async function follow() {
   let known = false;
-  for (;;) {
+  for (; !store.ended;) {
     try {
       if (!known) {
         await reload();
@@ -134,7 +151,8 @@ export async function follow() {
 async function start(body, line) {
   let data;
   try {
-    data = await request('/api/jobs', body);
+    // The number of the open site: the program refuses a request of a page that shows another one.
+    data = await request('/api/jobs', { ...body, site: store.info.epoch });
   } catch (e) {
     data = { error: 'no answer from the program: is it still running?' };
   }
@@ -185,7 +203,9 @@ export const actionOf = (job) => actions.get(job) || null;
 /** Sends a file of the person to the session. */
 export async function upload(file) {
   try {
-    const r = await fetch('/api/files?name=' + encodeURIComponent(file.name).slice(0, 600), { method: 'POST', credentials: 'same-origin',
+    // The address takes 600 characters of the name. The cut is never inside an escape: the server refuses half of one.
+    const name = encodeURIComponent(file.name).slice(0, 600).replace(/%[0-9A-F]?$/, '');
+    const r = await fetch('/api/files?name=' + name, { method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/octet-stream' }, body: file });
     return r.headers.get('Content-Type').startsWith('application/json') ? await r.json() : { error: await r.text() };
   } catch (e) {

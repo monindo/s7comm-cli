@@ -72,7 +72,7 @@ final class Connections implements AutoCloseable {
         PlusSession session = new PlusSession(plus.weakestSecurity().orElse(SessionSecurity.TLS),
                 plus.certificate().orElse(null), plus.publicKey().orElse(null), plus.user().orElse(null));
         Target t = new Target(cpu, c.host(), c.port().orElse(S7PlusClient.DEFAULT_PORT), 0, ConnectionType.PG, null, null,
-                CpuOptions.timeout(c.timeout().orElse("5s")), false, Map.of(), profile, session);
+                CpuOptions.timeout(null, Optional.of(c), profile, "5s"), false, Map.of(), profile, session);
         S7PlusClient client = session.builder(console, t.host(), t.port(), t.timeout(), unchecked).build();
         boolean ok = false;
         try {

@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 record Prepared(String cpu, List<String> args, String line, List<Path> places) {
 
     private static final Pattern PLAIN = Pattern.compile("[A-Za-z0-9_./:=@%+,-]+");
-    private static final Pattern PROFILE = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
+    private static final Pattern PROFILE = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
 
     /** Copies the lists. */
     Prepared {
@@ -37,12 +37,13 @@ record Prepared(String cpu, List<String> args, String line, List<Path> places) {
      * @param given     the arguments of the request, or {@code null}
      * @param job       the identifier of the job
      * @param session   the settings of the start
+     * @param site      the open site
      * @param files     the files of the run
      * @param trusted   gives the certificate that the person trusts for a CPU
      * @throws IllegalArgumentException if an argument is not valid
      */
-    static Prepared of(Operations.Operation operation, Object given, String job, UiSession session, SessionFiles files,
-            Trust trusted) throws IOException {
+    static Prepared of(Operations.Operation operation, Object given, String job, UiSession session, OpenSite site,
+            SessionFiles files, Trust trusted) throws IOException {
         if (given != null && !(given instanceof Map<?, ?>)) {
             throw new IllegalArgumentException("the arguments must be an object");
         }
@@ -51,7 +52,7 @@ record Prepared(String cpu, List<String> args, String line, List<Path> places) {
         List<Operations.Output> outputs = operation.outputs().stream()
                 .filter(o -> o.only().isEmpty() || Boolean.TRUE.equals(real.get(o.only()))).toList();
         operation.outputs().forEach(o -> real.remove(o.only()));
-        session(operation, cpu, real, session, trusted);
+        session(operation, cpu, real, session, site, trusted);
         Map<Object, Object> shown = new HashMap<>(real);
         for (String name : Operations.FILES) {
             if (real.containsKey(name)) {
@@ -85,7 +86,7 @@ record Prepared(String cpu, List<String> args, String line, List<Path> places) {
             shownOut.add(o.option().isEmpty() ? name : o.option() + "=" + name);
         }
         return new Prepared(cpu, line(operation, real, realOut, true), text(operation, line(operation, shown, shownOut, false),
-                session.profile(), real.containsKey(Operations.PROFILE)), places);
+                site.profile(), real.containsKey(Operations.PROFILE)), places);
     }
 
     /** Gives the certificate that the person trusts for a CPU. */
@@ -96,11 +97,11 @@ record Prepared(String cpu, List<String> args, String line, List<Path> places) {
 
     /** Adds what the start of the page and the person fixed, where the request does not say it. */
     private static void session(Operations.Operation operation, String cpu, Map<Object, Object> real, UiSession session,
-            Trust trusted) {
+            OpenSite site, Trust trusted) {
         if (operation.knows("timeout")) {
-            session.timeout().ifPresent(t -> real.putIfAbsent("timeout", t));
+            site.timeout().ifPresent(t -> real.putIfAbsent("timeout", t));
         }
-        if (operation.knows("anomalyReports") && session.reports()) {
+        if (operation.knows("anomalyReports") && site.reports()) {
             real.putIfAbsent("anomalyReports", true);
         }
         Object authority = real.remove(Operations.AUTHORITY);

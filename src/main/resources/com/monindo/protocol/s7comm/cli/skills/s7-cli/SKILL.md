@@ -38,7 +38,8 @@ Obey these rules in every task.
 
 1. Run `s7 describe` once. It gives every command, option, exit code and limit in JSON.
 2. Add `--output json` to read a result. Each document has a `schema` field.
-3. Name a CPU with its address, or with its name in the site profile and `--site`. `s7 site` lists the profiles.
+3. Name a CPU with its address, or with its name in the site profile and `--site`. `s7 site list` lists the profiles.
+   Always give `--site`: without it, a command takes the default site of the human, which can be another plant.
 4. Most S7-1200 and S7-1500 CPUs have the slot 1. An S7-300 has the slot 2. `s7 slots HOST` shows the slots that answer.
 5. Use addresses for S7-300 and S7-400. For an S7-1200 or S7-1500, prefer the names of variables with `s7 plus`.
 

@@ -2,26 +2,31 @@
 
 How-to guide. Work with your CPUs in a browser.
 
-1. Run `s7 ui --site plant`. Without a site profile, run `s7 ui 192.0.2.10`, or add the CPUs in the page.
-2. Open the address that the command prints, on the same computer.
-3. Press a CPU in the list. The page reads it, and shows its product, its state and its values.
+1. Run `s7 ui --open`.
+2. If no browser opens, open the address that the command prints, on the same computer.
+3. Choose a site, or press Work without a site. The page connects to nothing before.
+4. Press a CPU in the list. The page reads it, and shows its product, its state and its values.
 
 The page reaches only the CPUs that you name. It does not look for others.
+
+To start with one CPU, run `s7 ui --open 192.0.2.10`. To start from the menu of your computer, see
+[Open the page from the menu](open-the-page-from-the-menu.md).
 
 ## Find your way
 
 | Where | What you do there |
 |---|---|
-| Site | See all CPUs and their state. Check this computer, and check a site profile |
-| A CPU | Its tabs: Overview, Values, Program, Checks, Compare and Changes. Each one works on the CPU that is open |
+| Site | See all CPUs and their state, and make a report of the site |
+| CPU | Work on the open CPU, in the tabs Overview, Values, Program and Checks |
 | Watch | Follow the values of all CPUs in one place, with trends. Save them as CSV |
-| Checkout | Run a checkout plan over the CPUs of the site |
+| Checks | Check this computer and the way to each CPU, and run a checkout plan |
+| Compare | Take snapshots, and compare them with a CPU or with each other |
 | Simulate | Start simulated CPUs, and the configurations of `serve` that you named |
 | Changes | See what the command changed in every CPU, and take a change back |
-| Settings | Connect an AI agent, install the skills, and look up the commands |
+| Settings | Change the settings of the session and the site profiles, connect an AI agent, and look up the commands |
 
-- The bar shows the CPU that is open. Press its name to go back to it.
-- Press Search, or Ctrl+K, to find a CPU, a value, a view or a term.
+- The bar shows the site and the CPU that are open. Press the site to change it. Press the CPU to go back to it.
+- Press Search, or Ctrl+K, to find a site, a CPU, a value, a task or a term.
 - The buttons Back and Forward of the browser move between the views.
 
 ## Get help in the page
@@ -32,7 +37,7 @@ The page reaches only the CPUs that you name. It does not look for others.
 
 ## Try the page without a CPU
 
-1. Run `s7 ui`.
+1. Run `s7 ui --open`.
 2. Press Start a simulated CPU.
 
 The page starts a simulated CPU on this computer, and opens it. Only this computer reaches it. It ends with the command.
@@ -47,6 +52,27 @@ It refuses every write. To try a change, tick Let it accept writes before you st
 
 The tab Overview shows the two ways to the CPU: by address, over S7comm, and by name, over S7comm-plus. An S7-1200 or S7-1500
 can refuse the way by address. Then read it by name.
+
+## Keep your CPUs in a site
+
+1. Add your CPUs, then press Save as a site… in the view Site.
+2. Give the site a name, and each CPU too.
+3. Read the question. It names the file and what goes in it. Press Save.
+
+- For one more CPU, open it, press More, then Add to the site….
+- To open the same site at each start, open Settings, This session, and press Open … at each start.
+- Your answer about a certificate does not go in the file. See [Site profiles](../reference/site-profiles.md) to write it there.
+
+## Change the site
+
+1. Press the name of the site in the bar.
+2. Press another site.
+
+The live values stop, and a question that waits is dropped. If a task works on a CPU, the page names it. Press Stop them and change, or
+Cancel. A lock of the start stays for each site.
+
+The next start opens a site where you left it. The page also keeps the theme, the help panel and the interval of Live. To forget the
+last sites, open Settings, This session.
 
 ## Read a CPU by name
 
@@ -77,7 +103,7 @@ There is no field for a password. Set `S7_PASSWORD` in the environment before yo
 2. Enter the new value, and press Review the change….
 3. Read the question, and press Send.
 
-The page sends nothing when the value in the CPU changed after the question. Each write goes to the audit trail. The tab
+The page sends nothing when the value in the CPU changed after the question. Each write goes to the audit trail. The view
 Changes takes it back.
 
 A button whose text ends with … changes something, and the page always asks first. A stop, a start, a restart, a new time and
@@ -87,7 +113,7 @@ the check of the writes also need the name of the CPU. Type it as the question s
 
 ## Compare a CPU with a snapshot
 
-1. Open the tab Compare of the CPU.
+1. Open the view Compare, and choose the CPU.
 2. Choose what the snapshot reads, and press Take a snapshot.
 3. Later, press Compare with the CPU now.
 
@@ -107,22 +133,26 @@ The tab Checks runs `probe`, and `probe-write` on a test bench. See [Check a dev
 ## Serve a configuration
 
 1. Run `s7 ui --serve-config line.json`. Repeat the option for more files.
-2. In the view Simulate, open the tab Configuration, and press Check.
+2. In the view Simulate, open the tab Serve a configuration, and press Check.
 3. Press Start.
 
 The page runs no other configuration.
 
 ## See what runs
 
-Press Activity. The list shows what the page asked the command to do. You can stop an operation there.
+Press Activity. The list shows what the page asked the command to do. You can stop a task there.
 
 - A change that is on its way cannot be stopped.
 - A checkout or `probe-write` that you stop puts its values back first.
-- If a value is not back, a message stays on every view until you press I read it.
+- If a value is not back, a message stays on every view until you press I read it. It names each value to write back yourself.
 
 Each result has the folded line Command line. It gives the same request for a terminal.
 
-Some operations run at the same time. The others wait: see [Limits](../reference/limits.md).
+Some tasks run at the same time. The others wait: see [Limits](../reference/limits.md).
+
+## Stop the program
+
+Press Quit in the bar, or Ctrl+C in the terminal. The page names the tasks that run. A task that changes values puts them back first.
 
 ## Use the keyboard
 

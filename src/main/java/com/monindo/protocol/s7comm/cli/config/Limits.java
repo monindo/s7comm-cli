@@ -16,6 +16,10 @@ public final class Limits {
     public static final int CHECKOUT_STEPS = 500;
     /** The longest time that a checkout step waits for a value. */
     public static final Duration CHECKOUT_WAIT = Duration.ofMinutes(1);
+    /** The shortest time to wait for an answer. */
+    public static final Duration TIMEOUT_MIN = Duration.ofMillis(50);
+    /** The longest time to wait for an answer. */
+    public static final Duration TIMEOUT_MAX = Duration.ofMinutes(1);
     /** The most CPUs of one survey. */
     public static final int SURVEY_CPUS = 256;
     /** The most values of one configuration of {@code serve}. */
@@ -77,9 +81,9 @@ public final class Limits {
             new Row("output of a serve source", "64 KiB", ""),
             new Row("entries of allowFrom, and of --metrics-allow-from", "32", ""),
             new Row("mcp: result before it goes to a file", "256 KiB", ""),
-            new Row("ui: operations that run at one time", "8, and 3 for one CPU", ""),
+            new Row("ui: tasks that run at one time", "8, and 3 for one CPU", ""),
             new Row("ui: changes that are sent at one time", "1", ""),
-            new Row("ui: operations that wait, and that ended", "64 each", ""),
+            new Row("ui: tasks that wait, and that ended", "64 each", ""),
             new Row("ui: simulated CPUs and servers that run at one time", "4", ""),
             new Row("ui: time to answer a question, and to send a plan", "5 minutes", ""),
             new Row("ui: size of one file from the browser", "64 MiB", ""),

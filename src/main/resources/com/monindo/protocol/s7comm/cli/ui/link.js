@@ -1,8 +1,9 @@
 // How the page reaches a CPU: the settings of its connection, what each way gives, and the certificate that the person compared.
 
-import { button, c, caution, facts, field, hint, more, number, primary, problem, progress, select, table, task, term, termed, tick } from './kit.js';
+import { begin, button, c, caution, facts, field, hint, more, number, primary, problem, progress, select, state, table, task, term, termed, tick } from './kit.js';
 import { ask, run } from './api.js';
 import { icons } from './icons.js';
+import { opened as keepLast, ready } from './sites.js';
 import { facts as known, forget, keep, newCpu, open, say, store } from './store.js';
 
 const { h, reactive, ref } = Vue;
@@ -22,8 +23,10 @@ export const opened = (cpu) => Boolean(cpu.byName || cpu.link.certificate || cpu
 /** Whether a way gave an answer, or was not tried yet. */
 export const works = (way) => way.state === 'ok';
 
-export const where = (cpu) => [cpu.name === cpu.host ? null : cpu.host, cpu.link.port ? 'port ' + cpu.link.port : null,
-  cpu.link.slot !== undefined ? 'slot ' + cpu.link.slot : null].filter(Boolean).join(' · ');
+/** A setting of the connection: the one of the page, or of the site profile. */
+const setting = (cpu, key) => (cpu.link[key] !== undefined ? cpu.link[key] : (cpu.saved || {})[key]);
+export const where = (cpu) => [cpu.name === cpu.host ? null : cpu.host, setting(cpu, 'port') ? 'port ' + setting(cpu, 'port') : null,
+  setting(cpu, 'slot') !== undefined && setting(cpu, 'slot') !== null ? 'slot ' + setting(cpu, 'slot') : null].filter(Boolean).join(' · ');
 
 // Reading: the identity and the state, over each way that the page can open.
 
@@ -40,24 +43,31 @@ export function readFacts(cpu) {
   if (opened(cpu)) {
     all.push(over(cpu.plus, 'plus-info', named(cpu)));
   }
-  return Promise.all(all);
+  return Promise.all(all).then(() => { cpu.readAt = Date.now(); });
 }
 
 export const reading = (cpu) => cpu.classic.state === 'busy' || cpu.plus.state === 'busy';
 
-/** The state of a CPU, as a kind of chip and a word. */
+/** The link to a CPU, as a kind of chip and a word. */
 export function health(cpu) {
-  const f = known(cpu);
-  if (f) {
-    const word = f.state || 'Unknown';
-    return [word === 'RUN' ? 'ok' : 'warning', word];
+  if (known(cpu)) {
+    return cpu.valueProblem || cpu.entries.some((e) => e.error) ? ['warning', 'some values fail'] : ['ok', 'answers'];
   }
   if (reading(cpu)) {
-    return ['busy', 'Reading'];
+    return ['busy', 'reading'];
   }
   const failed = [cpu.classic, cpu.plus].filter((w) => w.state === 'failed');
-  return failed.length ? ['error', failed.some((w) => w.code === 3) ? 'No answer' : 'Refused'] : ['quiet', 'Not read'];
+  return failed.length ? ['error', failed.some((w) => w.code === 3) ? 'no answer' : 'refused'] : ['quiet', 'not read'];
 }
+
+/** What the CPU says about itself, in its own word: RUN, STOP and so on. Nothing before the first read. */
+export function mode(cpu) {
+  const word = (known(cpu) || {}).state;
+  return word ? [word === 'RUN' ? 'ok' : 'warning', word] : null;
+}
+
+/** The two chips of a CPU: the link, then the state of the CPU. */
+export const chips = (cpu) => [state(...health(cpu)), mode(cpu) ? state(...mode(cpu)) : null];
 
 // The dialog of the connection.
 
@@ -83,16 +93,38 @@ function link() {
   return l;
 }
 
+/** The address of a CPU in a text of the search: a host, and a port when the text has one. */
+export function target(text) {
+  const m = text.trim().match(/^([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(?::([0-9]{1,5}))?$/);
+  return m && (/[.]/.test(m[1]) || m[2] || m[1] === 'localhost') && within(m[2] === undefined ? undefined : Number(m[2]), 1, 65535)
+    ? { host: m[1], link: m[2] ? { port: Number(m[2]) } : {} } : null;
+}
+
+/** Opens a CPU by its address. The page adds it when it does not have it. */
+export async function openAt({ host, link: l }) {
+  if (!await ready()) {
+    return;
+  }
+  let cpu = store.cpus.find((x) => x.name === host && JSON.stringify(x.link) === JSON.stringify(l));
+  if (!cpu) {
+    store.cpus.push(newCpu(host, l));
+    cpu = store.cpus[store.cpus.length - 1];
+    keep();
+  }
+  keepLast(cpu);
+  open(cpu);
+}
+
 const within = (v, low, high) => v === undefined || (Number.isInteger(v) && v >= low && v <= high);
 
-function submit(e) {
+async function submit(e) {
   e.preventDefault();
   const l = link();
   const host = form.host.trim();
   form.error = !host ? 'Give an address or a name.' : !within(l.port, 1, 65535) ? 'The port is 1 to 65535.'
     : !within(l.rack, 0, 7) || !within(l.slot, 0, 31) ? 'The rack is 0 to 7, and the slot 0 to 31.'
       : l.certificate && l.authority ? 'Use a certificate or the certificate authority, not both.' : null;
-  if (form.error) {
+  if (form.error || !await ready()) {
     return;
   }
   let cpu = form.cpu;
@@ -109,6 +141,9 @@ function submit(e) {
   }
   keep();
   form.open = false;
+  if (!cpu.saved) {
+    keepLast(cpu);
+  }
   open(cpu);
   readFacts(cpu);
 }
@@ -126,7 +161,7 @@ export const LinkDialog = {
         h('p', { class: 'lead mb-4' }, form.cpu && !form.cpu.added ? 'An empty field takes its value from the site profile.'
           : 'The page reaches only the CPUs that you name. It never searches a network.'),
         h('form', { id: 'link-form', class: 'fields', onSubmit: submit }, [
-          field('IP address or host name', form, 'host', { autofocus: !form.cpu, readonly: Boolean(form.cpu), maxlength: 200,
+          field('IP address or host name', form, 'host', { ...(form.cpu ? {} : begin), readonly: Boolean(form.cpu), maxlength: 200,
             hint: 'For example 192.0.2.10', term: 'host' }),
           field('Port', form, 'port', { type: 'number', placeholder: '102', persistentPlaceholder: true, term: 'port' }),
           field('Rack', form, 'rack', { type: 'number', placeholder: '0', persistentPlaceholder: true, term: 'rack' }),
@@ -150,7 +185,7 @@ export const LinkDialog = {
             select('Kind of connection', form, 'type', [{ title: 'Programming device (default)', value: '' }, { title: 'Programming device', value: 'pg' },
               { title: 'Operator panel', value: 'op' }, { title: 'Basic', value: 'basic' }], { term: 'type' }),
             field('TSAPs, local and remote', form, 'tsaps', { hint: 'For example 03.00,02.00', term: 'tsaps' }),
-            field('Time to wait', form, 'timeout', { placeholder: store.info.timeout || '3s', persistentPlaceholder: true,
+            field('Time to wait', form, 'timeout', { placeholder: store.info.timeout.value || '3s', persistentPlaceholder: true,
               hint: 'For example 500ms or 10s', term: 'timeout' }),
             field('User', form, 'user', { term: 'user' }),
             select('Weakest protection of the session', form, 'weakestSecurity', [{ title: 'TLS (default)', value: '' },

@@ -1,17 +1,17 @@
-// One CPU: what it is and how it is, then its values, its program, its checks, its snapshots and its changes.
+// One CPU: what it is and how it is, then its values, its program and its checks.
 
-import { after, button, c, change, device, did, empty, facts, field, hint, locked, more, pane, plain, problem, progress, select, state, tabs,
+import { after, age, button, c, change, device, did, empty, facts, field, hint, locked, more, pane, plain, problem, progress, select, state, tabs,
   task, term, termed, time, view } from '../kit.js';
 import { save } from '../api.js';
-import { Trust, classic, connect, health, named, opened, readFacts, reading, weak, where, works } from '../link.js';
+import { Trust, chips, classic, connect, mode, named, opened, readFacts, reading, weak, where, works } from '../link.js';
 import { icons } from '../icons.js';
-import { close, facts as known, keep, say, store, tab } from '../store.js';
-import { Values, readValues, still, toggle } from '../values.js';
-import { Changes } from './changes.js';
+import { addToSite, canSave, saveSite } from '../sites.js';
+import { TABS, close, facts as known, go, keep, say, store, tab } from '../store.js';
+import { Pace, Values, readValues, still, toggle } from '../values.js';
+import { changesOf } from './changes.js';
 import { Checks } from './checks.js';
-import { Compare } from './compare.js';
 
-const { h, reactive, computed, watch } = Vue;
+const { h, reactive, computed, ref, watch, onUnmounted } = Vue;
 
 // The state and the clock. Each change asks for the name of the CPU.
 
@@ -21,7 +21,7 @@ const clock = reactive({ time: '' });
 const done = reactive({ cpu: null, state: null, clock: null });
 const DONE = { stop: 'Stopped', start: 'Started', warm: 'Restarted', cold: 'Restarted, the retentive data is deleted' };
 /** Whether the panes State and Clock of this CPU are on the screen. Else the control was in a menu, and it is gone. */
-const inSight = (cpu) => store.route.view === 'cpu' && store.route.cpu === cpu && (!store.route.tab || store.route.tab === 'overview');
+const inSight = (cpu) => store.route.view === 'device' && store.route.cpu === cpu && store.route.tab === 'overview';
 
 /** A stop and a start go by address when that way works: it also has the restarts. */
 const byName = (cpu) => !works(cpu.classic) && works(cpu.plus);
@@ -78,9 +78,14 @@ const More = (cpu) => c('VMenu', { location: 'bottom end' }, {
   activator: ({ props }) => c('VBtn', { ...props, variant: 'outlined', appendIcon: icons.down }, 'More'),
   default: () => c('VList', { density: 'compact', class: 'menu' }, () => [
     c('VListItem', { prependIcon: icons.link, title: 'Connection', onClick: () => connect(cpu) }),
+    c('VListItem', { prependIcon: icons.camera, title: 'Take a snapshot', onClick: () => go('compare') }),
+    c('VListItem', { prependIcon: icons.compare, title: 'Compare with a snapshot', onClick: () => go('compare') }),
+    c('VListItem', { prependIcon: icons.changes, title: 'Changes sent to this CPU', onClick: () => changesOf(cpu) }),
     store.info.readOnly || !works(cpu.classic) ? null : c('VListItem', { prependIcon: icons.clock, title: 'Set the clock to the time of this computer…',
       onClick: () => setClock(cpu, 'now') }),
     controls(cpu).map(([text, action, , danger]) => c('VListItem', { key: text, prependIcon: danger ? icons.power : icons.restart, title: text, onClick: action })),
+    cpu.saved ? null : store.info.site ? canSave() ? c('VListItem', { prependIcon: icons.site, title: 'Add to the site…', onClick: () => addToSite(cpu) }) : null
+      : c('VListItem', { prependIcon: icons.site, title: 'Save as a site…', onClick: saveSite }),
     cpu.added ? c('VListItem', { prependIcon: icons.remove, title: 'Remove from the page', onClick: () => leave(cpu) }) : null])
 });
 
@@ -118,9 +123,9 @@ function byAddress(cpu) {
   // A CPU that answers by name often refuses the other way: this is no failure of the page.
   const usual = w.state === 'failed' && works(cpu.plus);
   return h('div', { class: 'way' }, [
-    h('div', { class: 'way-head' }, [h('h3', {}, termed('By address', 'byAddress')), w.state === 'busy' ? state('busy', 'Reading')
-      : w.state === 'ok' ? state(refused.length ? 'warning' : 'ok', refused.length ? 'Answers in part' : 'Answers')
-        : w.state === 'failed' ? state(usual ? 'quiet' : 'error', w.code === 3 ? 'No answer' : 'Refused') : state('quiet', 'Not read')]),
+    h('div', { class: 'way-head' }, [h('h3', {}, termed('By address', 'byAddress')), w.state === 'busy' ? state('busy', 'reading')
+      : w.state === 'ok' ? state(refused.length ? 'warning' : 'ok', refused.length ? 'answers in part' : 'answers')
+        : w.state === 'failed' ? state(usual ? 'quiet' : 'error', w.code === 3 ? 'no answer' : 'refused') : state('quiet', 'not read')]),
     w.state === 'ok' ? h('p', { class: 'lead d-flex align-center' }, ['Messages of ' + w.facts.pduLength + ' octets at most', term('pdu')]) : null,
     refused.length ? hint('The CPU refuses ' + refused.map((k) => REFUSED[k] || k).join(', ') + '. An S7-1200 or S7-1500 gives little by address.') : null,
     usual ? [hint('Usual for an S7-1200 or S7-1500: the page reads this CPU by name. The blocks and the set of the clock need the way by address.'),
@@ -131,9 +136,9 @@ function byNameWay(cpu) {
   const w = cpu.plus;
   const f = w.facts || {};
   return h('div', { class: 'way' }, [
-    h('div', { class: 'way-head' }, [h('h3', {}, termed('By name', 'byName')), w.state === 'busy' ? state('busy', 'Reading')
-      : w.state === 'ok' ? state(f.security === 'tls' ? 'ok' : 'warning', f.security === 'tls' ? 'Answers over ' + (f.tls || 'TLS') : 'Answers without TLS')
-        : w.state === 'failed' ? state('error', w.code === 3 ? 'No answer' : 'Refused') : state('quiet', opened(cpu) ? 'Not read' : 'Not set up')]),
+    h('div', { class: 'way-head' }, [h('h3', {}, termed('By name', 'byName')), w.state === 'busy' ? state('busy', 'reading')
+      : w.state === 'ok' ? state(f.security === 'tls' ? 'ok' : 'warning', f.security === 'tls' ? 'answers over ' + (f.tls || 'TLS') : 'answers without TLS')
+        : w.state === 'failed' ? state('error', w.code === 3 ? 'no answer' : 'refused') : state('quiet', opened(cpu) ? 'not read' : 'not set up')]),
     w.state === 'ok' ? facts([['Certificate', h('span', { class: 'mono', title: f.certificateSha256 }, short(f.certificateSha256))],
       ['Valid until', f.certificateEnds ? time(f.certificateEnds) : ''], ['Access', f.access], ['Project', f.hasProject === undefined ? '' : f.hasProject ? 'Loaded' : 'None'],
       ['Trusted', cpu.trusted ? 'By you, until the program ends' : cpu.link.authority ? 'By the certificate authority' : 'By the site profile or the connection']]) : null,
@@ -163,7 +168,7 @@ const Overview = {
             [byAddress(cpu), byNameWay(cpu)])]),
         h('div', {}, [
           pane('State', null, [
-            h('div', { class: 'row mb-2' }, [f && f.state ? state(...health(cpu), { class: 'chip chip-large chip-' + health(cpu)[0] }) : state(...health(cpu)), term('state'),
+            h('div', { class: 'row mb-2' }, [mode(cpu) ? state(...mode(cpu), { class: 'chip chip-large chip-' + mode(cpu)[0] }) : chips(cpu), term('state'),
               c0.protectionLevel !== undefined ? h('span', { class: 'd-inline-flex align-center ml-4' }, ['Protection level ' + c0.protectionLevel, term('protection')]) : null]),
             act.error ? problem(act) : null,
             list.length ? [h('div', { class: 'row' }, list.map(([text, action, , danger]) => change(text, action, { key: text, disabled: act.busy,
@@ -242,15 +247,16 @@ const Program = {
   }
 };
 
-const TABS = [['overview', 'Overview'], ['values', 'Values'], ['program', 'Program'], ['checks', 'Checks'], ['compare', 'Compare'], ['changes', 'Changes']];
-
 export const Cpu = {
   setup() {
     const cpu = computed(() => store.route.cpu);
+    const now = ref(Date.now());
+    const clock = setInterval(() => { now.value = Date.now(); }, 1000);
+    onUnmounted(() => clearInterval(clock));
     // A CPU that opens is read: the list of the site has less than this page shows.
-    watch(cpu, (now) => {
-      if (now && !reading(now)) {
-        readFacts(now);
+    watch(cpu, (next) => {
+      if (next && !reading(next)) {
+        readFacts(next);
       }
     }, { immediate: true });
     return () => {
@@ -259,22 +265,22 @@ export const Cpu = {
         return null;
       }
       const f = known(p) || {};
-      const at = TABS.some(([id]) => id === store.route.tab) ? store.route.tab : 'overview';
+      const at = store.route.tab;
       const lead = [f.orderNumber || f.moduleName, f.firmware ? 'firmware ' + f.firmware : null, f.serialNumber, where(p) || p.host].filter(Boolean);
       return view(device(p.name), lead.map((x, i) => [i ? ' · ' : '', device(plain(x))]), [
-        state(...health(p)),
+        chips(p),
         c('VSwitch', { label: 'Live', color: 'primary', hideDetails: true, density: 'compact', class: 'live', disabled: !p.entries.length,
           title: p.entries.length ? 'Reads the values of the list again and again' : 'Add values first, in the tab Values',
           modelValue: Boolean(p.live), 'onUpdate:modelValue': (v) => toggle(p, v) }),
-        h('span', { class: 'hint text-no-wrap' }, 'every ' + store.live.interval),
+        p.entries.length ? Pace() : h('span', { class: 'hint text-no-wrap' }, 'no value to follow'),
+        p.live || !p.readAt ? null : h('span', { class: 'hint text-no-wrap' }, ['read ' + age(p.readAt, now.value), now.value - p.readAt > 30000 ? state('quiet', 'old', { class: 'chip chip-quiet ml-2' }) : null]),
         button('Read again', () => { readFacts(p); if (p.entries.length && !p.live) { readValues(p); } }, { prependIcon: icons.refresh, loading: reading(p),
           title: 'Reads the CPU and the values of the list' }),
         More(p)], [
-        tabs(at, TABS.map(([id, text]) => [id, text, id === 'values' ? p.entries.length : 0]), tab),
+        tabs(at, TABS.device.map(([id, text]) => [id, text, id === 'values' ? p.entries.length : 0]), tab),
         h('div', { key: store.cpus.indexOf(p) + at, role: 'tabpanel' }, at === 'overview' ? h(Overview, { cpu: p })
           : at === 'values' ? (!p.entries.length && !opened(p) && p.classic.state === 'failed' ? pane(null, null, h(Trust, { cpu: p })) : h(Values, { cpu: p }))
-            : at === 'program' ? h(Program, { cpu: p }) : at === 'checks' ? h(Checks, { cpu: p }) : at === 'compare' ? h(Compare, { cpu: p })
-              : h(Changes, { cpu: p }))]);
+            : at === 'program' ? h(Program, { cpu: p }) : h(Checks, { cpu: p }))]);
     };
   }
 };

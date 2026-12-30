@@ -48,7 +48,7 @@ class PageFilesTest {
     @Test
     void theServerGivesEachFile() throws Exception {
         assertThat(own().stream().map(p -> ROOT.relativize(p).toString().replace('\\', '/')).filter(f -> !List.of("index.html",
-                "refused.html", "icon.svg").contains(f))).allMatch(Assets.FILES::contains);
+                "refused.html", "enter.html", "icon.svg").contains(f))).allMatch(Assets.FILES::contains);
     }
 
     @Test
@@ -99,7 +99,9 @@ class PageFilesTest {
             } else if (op.mode() == Operations.Mode.PLAN) {
                 assertThat(changes.get(command)).as(op.name()).isTrue();
             }
-            assertThat(op.args().stream().flatMap(a -> a.option().stream())).noneMatch(o -> o.equals("--yes") || o.startsWith("--confirm")
+            // A profile can get a lock from the page. No option takes one away, and no task chooses its own lock.
+            boolean file = op.name().equals("site-add") || op.name().equals("site-set");
+            assertThat(op.args().stream().flatMap(a -> a.option().stream()).filter(o -> !file || !o.equals("--read-only"))).noneMatch(o -> o.equals("--yes") || o.startsWith("--confirm")
                     || List.of("--file", "--site", "--audit-file", "--dir", "--dry-run", "--read-only").contains(o));
             assertThat(op.args()).noneMatch(a -> a.required() && a.option().isPresent());
         }
@@ -136,7 +138,7 @@ class PageFilesTest {
                         || x.args().stream().anyMatch(a -> a.option().equals(java.util.Optional.of(argument)))));
                 case "download" -> ops.stream().anyMatch(x -> x.outputs().stream().anyMatch(f -> f.option().equals(option ? argument : "")));
                 case "session" -> argument.equals("FILE") || wanted.contains("ui " + argument);
-                case "exception" -> EXCEPTIONS.containsKey(argument) || List.of("ui", "mcp", "completion").contains(command);
+                case "exception" -> EXCEPTIONS.containsKey(argument) || List.of("ui", "mcp", "completion", "site show").contains(command);
                 default -> false;
             };
             assertThat(there).as(command + " " + argument).isTrue();

@@ -3,7 +3,7 @@
 import { cancel, run, save, upload } from './api.js';
 import { TERMS, advice, topic } from './help.js';
 import { icons } from './icons.js';
-import { store, say } from './store.js';
+import { go, store, say } from './store.js';
 
 const { h } = Vue;
 const V = Vuetify.components || Vuetify;
@@ -29,13 +29,17 @@ export function plain(v) {
 
 /** A term of the protocol: a small button that opens its note on a click and on focus. */
 export function term(key) {
-  const [title, text] = TERMS[key];
-  return c('VMenu', { openOnClick: true, openOnFocus: true, closeOnContentClick: false, location: 'bottom', maxWidth: 340, offset: 4 }, {
-    activator: ({ props }) => c('VBtn', { ...props, icon: icons.info, size: 'x-small', variant: 'text', density: 'comfortable', class: 'term',
-      'aria-label': 'About: ' + title }),
-    default: () => h('div', { class: 'note', role: 'note' }, [h('h3', {}, title), h('p', {}, text)])
-  });
+  return noted(TERMS[key], (props) => c('VBtn', { ...props, icon: icons.info, size: 'x-small', variant: 'text', density: 'comfortable', class: 'term',
+    'aria-label': 'About: ' + TERMS[key][0] }));
 }
+
+/** The text of a note: [title, text, example]. */
+export const note = ([title, text, example]) => h('div', { class: 'note', role: 'note' }, [h('h3', {}, title), h('p', {}, text),
+  example ? h('p', { class: 'example' }, 'Example: ' + example) : null]);
+
+/** A control that opens a note on a click and on focus. */
+export const noted = (about, control_) => c('VMenu', { openOnClick: true, openOnFocus: true, closeOnContentClick: false, location: 'bottom', maxWidth: 340, offset: 4 }, {
+  activator: ({ props }) => control_(props), default: () => note(about) });
 
 /** A text with the note of its term after it. */
 export const termed = (text, key) => h('span', { class: 'd-inline-flex align-center' }, [text, term(key)]);
@@ -61,8 +65,12 @@ export const button = (text, action, props) => c('VBtn', { variant: 'outlined', 
 export const primary = (text, action, props) => c('VBtn', { variant: 'flat', color: 'primary', onClick: action, ...props }, text);
 /** A button that can change a CPU: its text ends with "…", and a confirmation with the plan follows. */
 export const change = (text, action, props) => c('VBtn', { variant: 'outlined', color: 'primary', onClick: action, ...props }, text);
+/** Whether the person already works in a field of this dialog: then the focus stays there, or their keys are lost. */
+const taken = (e) => { const at = document.activeElement; const dialog = e.closest('.v-overlay__content'); return Boolean(dialog && dialog.contains(at) && at.matches('input, textarea')); };
+/** For the field that a dialog starts with. The focus comes one time: the autofocus of the library comes again, also while the person types elsewhere. */
+export const begin = { onVnodeMounted: (v) => { const e = v.el; setTimeout(() => { if (e && e.isConnected && !taken(e)) { e.querySelector('input').focus({ preventScroll: true }); } }, 60); } };
 /** For "Cancel" of a question: it has the focus when the dialog comes, so Enter sends nothing. */
-export const first = { onVnodeMounted: (v) => { const e = v.el; setTimeout(() => { if (e && e.isConnected) { e.focus({ preventScroll: true }); } }, 60); } };
+export const first = { onVnodeMounted: (v) => { const e = v.el; setTimeout(() => { if (e && e.isConnected && !taken(e)) { e.focus({ preventScroll: true }); } }, 60); } };
 /** What a change gave, under its control: a state and one sentence with the result and the way back. */
 export const did = (text) => (text ? h('p', { class: 'did wrap', role: 'status' }, state('ok', text)) : null);
 
@@ -101,9 +109,9 @@ export const progress = (text) => h('div', { class: 'busy', role: 'status' }, [c
 
 /** One operation of a view: whether it runs, and what it gave. */
 export function task() {
-  const t = Vue.reactive({ busy: false, error: null, code: null, hints: [], notes: null, result: null, files: [], job: null, command: null });
+  const t = Vue.reactive({ operation: null, busy: false, error: null, code: null, hints: [], notes: null, result: null, files: [], job: null, command: null });
   t.go = async (operation, args) => {
-    Object.assign(t, { busy: true, error: null, code: null, hints: [], notes: null, result: null, files: [], job: null, command: null });
+    Object.assign(t, { operation: operation, busy: true, error: null, code: null, hints: [], notes: null, result: null, files: [], job: null, command: null });
     const r = await run(operation, args, (id) => { t.job = id; });
     // A no of the person to the question is no failure: the page says "Not sent." once.
     Object.assign(t, { busy: false, error: r.declined ? null : r.cancelled && !r.error ? 'Stopped.' : r.error, code: r.code, hints: r.hints || [], notes: r.declined ? null : r.notes,
@@ -114,12 +122,18 @@ export function task() {
   return t;
 }
 
+/** The marks of the block of a task: a check of the page finds the task and its state by them. */
+export const mark = (t, operation) => ({ 'data-operation': t.operation || operation, 'data-state': t.busy ? 'running' : t.result || t.error || t.code !== null ? 'ended' : 'idle',
+  'data-code': t.code === null ? undefined : String(t.code) });
+
 const SAVE = { json: 'Save JSON', csv: 'Save CSV', md: 'Save report', xml: 'Save JUnit', jsonl: 'Save the log', bin: 'Save the block' };
 
 /** The files of a result, to save. */
-export const downloads = (files, names) => (files && files.length ? h('div', { class: 'row mt-3' }, files.map((f) => button(
+export const downloads = (files, names, job) => (files && files.length ? h('div', { class: 'row mt-3' }, [files.map((f) => button(
   (names && names[f.name]) || SAVE[f.name.split('.').pop()] || 'Save ' + f.name, () => save('/api/files/' + f.file, f.name),
-  { key: f.file, prependIcon: icons.download, title: f.name }))) : null);
+  { key: f.file, prependIcon: icons.download, title: f.name })),
+files.length > 1 && job ? button('Save all ' + files.length + ' as one archive', () => save('/api/jobs/' + job + '/archive', 'files.zip'),
+  { key: 'all', prependIcon: icons.download }) : null]) : null);
 
 /** A button that takes a file of the person. */
 export const chooser = (text, accept, taken) => h('label', { class: 'chooser' }, [icon('upload', { size: 'small' }), text,
@@ -152,6 +166,8 @@ export const items = (question) => {
       ...(i.target ? [h('td', { class: 'mono' }, device(i.target)), h('td', { class: 'num' }, i.before === null || i.before === undefined ? h('span', { class: 'quiet' }, 'not read')
         : device(plain(i.before))),
         h('td', { class: 'num strong' }, device(plain(i.value)))] : [h('td', { colspan: 3 }, device(i.text))])])))])
+    : question.kind === 'files' && question.items.length > 1 && new Set(question.items.map((i) => i.target)).size === 1
+      ? [h('p', { class: 'mono wrap mb-2' }, device(question.items[0].target)), h('ul', { class: 'plain-list' }, question.items.map((i, n) => h('li', { key: n, class: 'wrap' }, device(i.text))))]
     : h('ul', { class: 'plain-list' }, question.items.map((i, n) => h('li', { key: n, class: 'wrap' }, [
       question.kind === 'files' ? [h('b', {}, i.text), ' ', h('span', { class: 'mono' }, device(i.target))]
         : question.kind === 'certificate' ? ['SHA-256 ', h('span', { class: 'mono' }, device(i.target))] : device(i.text)])));
@@ -167,7 +183,7 @@ export function state(kind, word, props) {
 }
 
 export function brand(large) {
-  return h('span', { class: large ? 'brand large' : 'brand' }, [store.brand.name, h('span', { class: 'tool' }, store.brand.tool)]);
+  return h('span', { class: large ? 'brand large' : 'brand' }, [store.brand.vendor, h('span', { class: 'tool' }, store.brand.tool)]);
 }
 
 /** An empty view: what this is, and the next action. */
@@ -187,6 +203,8 @@ export function problem(failure, again, extra) {
     h('p', { class: 'wrap' }, String(f.error || 'It gave no result').replace(/[.\s]*$/, '.')),
     todo.length || extra ? h('div', { class: 'todo' }, [h('b', {}, 'What to do'), todo.length === 1 && !extra ? h('p', {}, todo[0])
       : h('ul', {}, [...todo, ...(extra ? [extra] : [])].map((x, i) => h('li', { key: i }, x)))]) : null]),
+  f.code === 3 && store.info.chosen && !(store.route.view === 'checks' && store.route.tab === 'setup')
+    ? c('VBtn', { variant: 'text', size: 'small', onClick: () => go('checks', 'setup') }, 'Check the setup') : null,
   again ? c('VBtn', { variant: 'text', size: 'small', onClick: again }, 'Try again') : null]);
 }
 
@@ -212,7 +230,7 @@ export const commandLine = (text) => (text ? h('details', { class: 'more cli' },
   c('VBtn', { icon: icons.copy, size: 'x-small', variant: 'text', 'aria-label': 'Copy the command line', onClick: () => copy(text) })])]) : null);
 
 /** What follows the data of a result: the files to save, then the command line. */
-export const after = (t, names) => [downloads(t.files, names), commandLine(t.command)];
+export const after = (t, names) => [downloads(t.files, names, t.job), commandLine(t.command)];
 
 /** Enter and space do what a click does. The arrows go to the row before and after. */
 export const press = (action) => ({
@@ -240,7 +258,7 @@ export const split = (list, detail, close) => h('div', { class: ['split', detail
     e.stopPropagation();
     close();
   }
-} }, [h('div', { class: 'split-list' }, list), detail ? h('aside', { class: 'pane detail', 'aria-label': 'Detail' }, detail) : null]);
+} }, [h('div', { class: 'split-list', 'data-list': '' }, list), detail ? h('aside', { class: 'pane detail', 'data-detail': '', 'aria-label': 'Detail' }, detail) : null]);
 
 /** The head of a detail pane: its title, and the button that closes it. */
 export const detailHead = (title, close) => h('div', { class: 'd-flex align-start ga-2' }, [h('h2', { class: 'grow wrap' }, title),
@@ -254,5 +272,9 @@ export function age(at, now) {
   const s = Math.max(0, Math.round((now - at) / 1000));
   return s < 2 ? 'now' : s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ago';
 }
+
+const two = (n) => String(n).padStart(2, '0');
+/** A date and a time of this computer, in the same form everywhere: 2026-12-28 14:05. */
+export const stamp = (d) => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
 
 export const time = (text) => { const d = new Date(text); return Number.isNaN(d.getTime()) ? String(text || '') : d.toLocaleString(); };

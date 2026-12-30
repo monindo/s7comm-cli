@@ -32,7 +32,7 @@ public final class McpCommand implements Callable<Integer> {
     private boolean help;
 
     @Option(names = "--site", paramLabel = "PROFILE", description = "The site profile. The agent then reaches only the CPUs "
-            + "of the profile. Also with S7_SITE in the environment.")
+            + "of the profile. Also with S7_SITE in the environment. The default site does not count here.")
     private String site;
 
     @Option(names = "--allow-write", description = "Also serve the tools write and write_variable. They change only "
@@ -52,7 +52,7 @@ public final class McpCommand implements Callable<Integer> {
 
     @Override
     public Integer call() throws IOException, InterruptedException {
-        Optional<SiteProfile> profile = CpuOptions.profile(console, site);
+        Optional<SiteProfile> profile = CpuOptions.given(console, site);
         Optional<McpServer.Writes> writes = writes(profile);
         Console base = site == null ? console : console.with("S7_SITE", site);
         McpServer.Runner runner = new McpServer.Runner() {

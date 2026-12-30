@@ -2,6 +2,8 @@ package com.monindo.protocol.s7comm.cli.ui;
 
 import com.monindo.protocol.s7comm.cli.Confirmer;
 import com.monindo.protocol.s7comm.cli.StopSignal;
+import com.monindo.protocol.s7comm.cli.config.SecureFiles;
+import com.monindo.protocol.s7comm.cli.config.SiteProfile;
 import com.monindo.protocol.s7comm.cli.http.RequestTimeout;
 import com.monindo.protocol.s7comm.cli.json.Json;
 import com.monindo.protocol.s7comm.cli.json.JsonException;
@@ -19,21 +21,29 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * The HTTP server of {@code s7 ui}: the page and its API, on a loopback address only.
@@ -50,6 +60,8 @@ public final class UiServer implements AutoCloseable {
     public static final int MAX_BODY = 64 * 1024;
     /** The longest time that the stop waits for a change that is being sent, in seconds. */
     static final int STOP_WAIT_SECONDS = 10;
+    /** How long a change of the site waits for the end of the tasks. */
+    private static final Duration CHANGE_WAIT = Duration.ofSeconds(20);
     /** The longest wait of a request for events. */
     static final Duration FOLLOW = Duration.ofSeconds(20);
     /** The most requests for events at one time. The other threads answer the other requests. */
@@ -62,8 +74,10 @@ public final class UiServer implements AutoCloseable {
             + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     private static final Pattern RESULT = Pattern.compile("/api/jobs/([0-9a-f]{32})/result");
     private static final Pattern LOG = Pattern.compile("/api/jobs/([0-9a-f]{32})/log");
+    private static final Pattern ARCHIVE = Pattern.compile("/api/jobs/([0-9a-f]{32})/archive");
     private static final Pattern FILE = Pattern.compile("/api/files/([0-9a-f]{32})");
-    private static final Pattern NAME = Pattern.compile("name=([A-Za-z0-9._%-]{1,600})");
+    /** What {@code encodeURIComponent} of a browser gives: it leaves {@code ! ~ * ' ( )} as they are. */
+    private static final Pattern NAME = Pattern.compile("name=([A-Za-z0-9._%!~*'()-]{1,600})");
     private static final Pattern AFTER = Pattern.compile("after=([0-9]{1,18})");
     private static final String HTML = "text/html; charset=utf-8";
     private static final String JSON = "application/json; charset=utf-8";
@@ -101,6 +115,24 @@ public final class UiServer implements AutoCloseable {
                 Consumer<List<String>> causes) {
             return run(args, change, confirmer, stop, out, err);
         }
+
+        /**
+         * Runs a command for a site. A runner that knows no site leaves this method as it is.
+         *
+         * @param site      the site of the task: its profile, and its lock
+         * @param args      the words of the command and its arguments
+         * @param change    whether it can change a CPU. Without it, every change is refused
+         * @param confirmer the answer to its question
+         * @param stop      asks the command to stop
+         * @param out       takes its standard output
+         * @param err       takes its error output
+         * @param causes    takes the names of the likely causes of a failure
+         * @return its exit code
+         */
+        default int run(OpenSite site, List<String> args, boolean change, Confirmer confirmer, StopSignal stop, PrintWriter out,
+                PrintWriter err, Consumer<List<String>> causes) {
+            return run(args, change, confirmer, stop, out, err, causes);
+        }
     }
 
     private final HttpServer http;
@@ -116,15 +148,21 @@ public final class UiServer implements AutoCloseable {
     private final Set<String> hosts;
     private final Set<String> origins;
     private final Semaphore followers = new Semaphore(MAX_FOLLOWERS);
+    private final Memory memory;
+    private final CountDownLatch quit = new CountDownLatch(1);
+    /** When the last page asked for events, by the clock of the process. */
+    private final AtomicLong seen = new AtomicLong(System.nanoTime());
+    private final AtomicReference<Path> opener = new AtomicReference<>();
 
     private UiServer(HttpServer http, ExecutorService executor, Assets assets, Jobs jobs, UiSession session,
-            SessionFiles files, Consumer<String> trace) {
+            SessionFiles files, Memory memory, Consumer<String> trace) {
         this.http = http;
         this.executor = executor;
         this.assets = assets;
         this.jobs = jobs;
         this.session = session;
         this.files = files;
+        this.memory = memory;
         this.trace = trace;
         int port = http.getAddress().getPort();
         // A browser gives a cookie to every port of a host: the name keeps two pages apart.
@@ -163,7 +201,10 @@ public final class UiServer implements AutoCloseable {
             return th;
         });
         UiServer server = new UiServer(http, executor, assets, new Jobs(runner, session, files, clock, trace), session, files,
-                trace);
+                new Memory(session.state(), clock, trace), trace);
+        if (session.site().saved()) {
+            server.memory.site(session.site().name());
+        }
         http.createContext("/", server::handle);
         http.setExecutor(executor);
         http.start();
@@ -175,9 +216,56 @@ public final class UiServer implements AutoCloseable {
         return URI.create("http://" + self + ":" + http.getAddress().getPort() + "/?token=" + token);
     }
 
+    /**
+     * Writes a private file, {@value Browser#FILE}, that leads a browser to the page. Its path holds no secret. The first
+     * browser that comes with the token, or the end of the run, deletes it.
+     *
+     * @return the directory of the file
+     * @throws IOException if the file cannot be written
+     */
+    public Path opener() throws IOException {
+        Path dir = files.directory(Jobs.random());
+        Path file = dir.resolve(Browser.FILE);
+        SecureFiles.write(file, assets.enter(url().toString()));
+        opener.set(file);
+        return dir;
+    }
+
     /** The address and port where the server listens. */
     public InetSocketAddress address() {
         return http.getAddress();
+    }
+
+    /**
+     * Waits for the end of the run: the person quits in the page, the time is over, or no page is open for some time while no task
+     * works.
+     *
+     * @param length the longest time
+     * @param idle   how long to go on without a page, or empty for ever
+     * @return why it ended, in words, or empty when the time is over
+     * @throws InterruptedException if the thread is interrupted
+     */
+    public Optional<String> await(Duration length, Optional<Duration> idle) throws InterruptedException {
+        long end = System.nanoTime() + length.toNanos();
+        for (;;) {
+            long left = end - System.nanoTime();
+            if (left <= 0) {
+                return Optional.empty();
+            }
+            if (idle.isPresent()) {
+                if (followers.availablePermits() < MAX_FOLLOWERS || !jobs.working().isEmpty()) {
+                    seen.set(System.nanoTime());
+                }
+                long quiet = idle.get().toNanos() - (System.nanoTime() - seen.get());
+                if (quiet <= 0) {
+                    return Optional.of("no page was open for the time of --idle");
+                }
+                left = Math.min(left, Math.min(quiet, TimeUnit.SECONDS.toNanos(1)));
+            }
+            if (quit.await(left, TimeUnit.NANOSECONDS)) {
+                return Optional.of("a person quit in the page");
+            }
+        }
     }
 
     /**
@@ -231,6 +319,16 @@ public final class UiServer implements AutoCloseable {
                 return;
             }
             h.set("Set-Cookie", cookie + "=" + token + "; Path=/; HttpOnly; SameSite=Strict");
+            Path file = opener.getAndSet(null);
+            if (file != null) {
+                Files.deleteIfExists(file);
+            }
+            String from = ex.getRequestHeaders().getFirst("Sec-Fetch-Site");
+            if (from != null && !from.equals("none")) {
+                // The browser comes from the private file: after a redirect, it would not send the strict cookie.
+                send(ex, 200, HTML, assets.enter("/").getBytes(StandardCharsets.UTF_8));
+                return;
+            }
             h.set("Location", "/");
             ex.sendResponseHeaders(303, -1);
             return;
@@ -274,13 +372,14 @@ public final class UiServer implements AutoCloseable {
         Matcher result = RESULT.matcher(path);
         Matcher log = LOG.matcher(path);
         Matcher file = FILE.matcher(path);
+        Matcher archive = ARCHIVE.matcher(path);
         if (query != null) {
             text(ex, 404, "Not found.");
         } else if (path.equals("/")) {
             String nonce = nonce(ex.getResponseHeaders());
             send(ex, 200, HTML, assets.index(nonce));
         } else if (path.equals("/api/info")) {
-            json(ex, 200, session.json());
+            info(ex);
         } else if (path.equals("/api/jobs")) {
             json(ex, 200, jobs.list());
         } else if (result.matches()) {
@@ -292,6 +391,8 @@ public final class UiServer implements AutoCloseable {
             }
         } else if (log.matches()) {
             json(ex, 200, Map.of("lines", jobs.log(log.group(1)).orElse(List.of())));
+        } else if (archive.matches()) {
+            archive(ex, jobs.files(archive.group(1)).stream().filter(i -> Files.isRegularFile(i.path())).toList());
         } else if (file.matches()) {
             download(ex, files.find(file.group(1)));
         } else {
@@ -302,6 +403,80 @@ public final class UiServer implements AutoCloseable {
                 text(ex, 404, "Not found.");
             }
         }
+    }
+
+    /** What a page needs at its load. */
+    private void info(HttpExchange ex) throws IOException {
+        Map<String, Object> m = session.json(jobs.site());
+        m.put("trusted", jobs.trusted());
+        m.put("memory", memory.json());
+        json(ex, 200, m);
+    }
+
+    /** Opens another site, or none. */
+    private void site(HttpExchange ex, Map<String, Object> request) throws IOException {
+        Object name = request.get("name");
+        if (name != null && !(name instanceof String s && session.sites().names().contains(s))) {
+            json(ex, 400, Map.of("error", "there is no site profile of this name"));
+            return;
+        }
+        List<String> tasks;
+        try {
+            tasks = jobs.open(session.sites().open((String) name), Boolean.TRUE.equals(request.get("stop")), CHANGE_WAIT);
+        } catch (RuntimeException e) {
+            json(ex, 400, Map.of("error", Text.oneLine(String.valueOf(e.getMessage())) + " The open site stays."));
+            return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (!tasks.isEmpty()) {
+            json(ex, 409, Map.of("error", "tasks work on a CPU of the open site", "tasks", tasks));
+            return;
+        }
+        if (name != null) {
+            memory.site((String) name);
+        }
+        json(ex, 200, jobs.site().json());
+    }
+
+    /** Changes the settings of this session. */
+    private void settings(HttpExchange ex, Map<String, Object> request) throws IOException {
+        try {
+            jobs.settings(Optional.ofNullable(request.get("timeout")).map(t -> SiteProfile.timeout("timeout", String.valueOf(t))),
+                    Boolean.TRUE.equals(request.get("anomalyReports")));
+            json(ex, 200, jobs.site().json());
+        } catch (IllegalArgumentException e) {
+            json(ex, 400, Map.of("error", Text.oneLine(String.valueOf(e.getMessage()))));
+        }
+    }
+
+    /** Keeps a choice of the person from one start to the next. */
+    private void remember(HttpExchange ex, Map<String, Object> request) throws IOException {
+        boolean kept = !request.isEmpty();
+        for (Map.Entry<String, Object> e : request.entrySet()) {
+            kept &= switch (e.getKey()) {
+                case "forget" -> {
+                    memory.forget();
+                    yield true;
+                }
+                case "place" -> memory.place(jobs.site().name(), e.getValue());
+                case "device" -> memory.device(e.getValue());
+                default -> memory.set(e.getKey(), e.getValue());
+            };
+        }
+        json(ex, kept ? 200 : 400, kept ? Map.of("kept", true) : Map.of("error", "not a choice that the page keeps"));
+    }
+
+    /** Ends the program, when no task works or the person accepts that it stops. */
+    private void quit(HttpExchange ex, Map<String, Object> request) throws IOException {
+        List<String> tasks = jobs.working();
+        if (!tasks.isEmpty() && !Boolean.TRUE.equals(request.get("stop"))) {
+            json(ex, 409, Map.of("error", "tasks work", "tasks", tasks));
+            return;
+        }
+        json(ex, 200, Map.of("quit", true));
+        quit.countDown();
     }
 
     /** A file of the run. The browser saves it, and never shows it as a page. */
@@ -317,6 +492,29 @@ public final class UiServer implements AutoCloseable {
         if (size > 0) {
             try (OutputStream out = ex.getResponseBody()) {
                 Files.copy(item.get().path(), out);
+            }
+        }
+    }
+
+    /** The files of one task in one archive, each with another name. */
+    private static void archive(HttpExchange ex, List<SessionFiles.Item> items) throws IOException {
+        if (items.isEmpty()) {
+            text(ex, 404, "The files are not kept any more.");
+            return;
+        }
+        ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"files.zip\"");
+        ex.sendResponseHeaders(200, 0);
+        Set<String> names = new HashSet<>();
+        try (ZipOutputStream zip = new ZipOutputStream(ex.getResponseBody())) {
+            for (SessionFiles.Item i : items) {
+                String name = i.name();
+                for (int n = 2; !names.add(name); n++) {
+                    name = n + "-" + i.name();
+                }
+                zip.putNextEntry(new ZipEntry(name));
+                Files.copy(i.path(), zip);
+                zip.closeEntry();
             }
         }
     }
@@ -345,7 +543,7 @@ public final class UiServer implements AutoCloseable {
             return;
         }
         if (!followers.tryAcquire()) {
-            json(ex, 429, Map.of("error", MAX_FOLLOWERS + " pages follow the operations already: close some"));
+            json(ex, 429, Map.of("error", MAX_FOLLOWERS + " pages follow the tasks already: close some"));
             return;
         }
         Map<String, Object> events;
@@ -355,6 +553,7 @@ public final class UiServer implements AutoCloseable {
             Thread.currentThread().interrupt();
             return;
         } finally {
+            seen.set(System.nanoTime());
             followers.release();
         }
         json(ex, 200, events);
@@ -413,6 +612,10 @@ public final class UiServer implements AutoCloseable {
                 json(ex, trusted ? 200 : 409, trusted ? Map.of("trusted", true) : Map.of("error", "not trusted: read the "
                         + "certificate again. A CPU with a certificate in the site profile keeps that one."));
             }
+            case "/api/site" -> site(ex, request);
+            case "/api/session" -> settings(ex, request);
+            case "/api/memory" -> remember(ex, request);
+            case "/api/quit" -> quit(ex, request);
             case "/api/read" -> json(ex, 200, Map.of("read", jobs.read(request.get("job"))));
             default -> text(ex, 404, "Not found.");
         }
@@ -422,7 +625,7 @@ public final class UiServer implements AutoCloseable {
     private void start(HttpExchange ex, Map<String, Object> request) throws IOException {
         try {
             if (request.containsKey("plan")) {
-                Optional<String> job = jobs.send(request.get("plan"));
+                Optional<String> job = jobs.send(request.get("plan"), request.get("site"));
                 if (job.isEmpty()) {
                     json(ex, 410, Map.of("error", "the plan is unknown, used or expired (after " + Jobs.PLAN_TTL.toMinutes()
                             + " min): plan the change again. Nothing was sent."));
@@ -433,12 +636,14 @@ public final class UiServer implements AutoCloseable {
             }
             Optional<Operations.Operation> operation = Operations.find(request.get("operation"));
             if (operation.isEmpty()) {
-                json(ex, 400, Map.of("error", "unknown operation"));
+                json(ex, 400, Map.of("error", "unknown task"));
                 return;
             }
-            json(ex, 200, Map.of("job", jobs.start(operation.get(), request.get("arguments"))));
+            json(ex, 200, Map.of("job", jobs.start(operation.get(), request.get("arguments"), request.get("site"))));
         } catch (IllegalArgumentException e) {
             json(ex, 400, Map.of("error", "invalid arguments: " + e.getMessage()));
+        } catch (Jobs.SiteException e) {
+            json(ex, 409, Map.of("error", e.getMessage()));
         } catch (Jobs.BusyException e) {
             json(ex, 429, Map.of("error", e.getMessage()));
         }

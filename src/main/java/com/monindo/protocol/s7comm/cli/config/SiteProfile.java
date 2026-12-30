@@ -5,6 +5,7 @@ import com.monindo.protocol.s7comm.S7Address;
 import com.monindo.protocol.s7comm.SessionSecurity;
 import com.monindo.protocol.s7comm.cli.CliException;
 import com.monindo.protocol.s7comm.cli.ExitCode;
+import com.monindo.protocol.s7comm.cli.ValueText;
 import com.monindo.protocol.s7comm.cli.json.JsonException;
 import com.monindo.protocol.s7comm.cli.json.JsonReader;
 import com.monindo.protocol.s7comm.cli.output.Text;
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -31,13 +33,27 @@ import java.util.stream.Stream;
  * @param cpus     the CPUs, by name
  * @param writable what an agent may write
  * @param writableVariables the variables that an agent may write, over S7comm-plus
+ * @param settings what the profile says about itself, and the settings for all its CPUs
  */
 public record SiteProfile(String name, boolean readOnly, Map<String, Cpu> cpus, List<Writable> writable,
-        List<WritableVariable> writableVariables) {
+        List<WritableVariable> writableVariables, Settings settings) {
 
     /** The schema of the file. */
     public static final String SCHEMA = "s7comm-site/1";
     private static final Pattern NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
+
+    /** The most characters of a description. */
+    public static final int DESCRIPTION = 200;
+
+    /**
+     * What a profile says about itself, and the settings for all its CPUs.
+     *
+     * @param description    one line for a person, or empty
+     * @param timeout        the time to wait for an answer, of each CPU without its own
+     * @param anomalyReports whether to print a report when a CPU answers against the protocol
+     */
+    public record Settings(Optional<String> description, Optional<String> timeout, boolean anomalyReports) {
+    }
 
     /**
      * One CPU. A setting that is empty has the default of the command.
@@ -173,6 +189,8 @@ public record SiteProfile(String name, boolean readOnly, Map<String, Cpu> cpus, 
         Fields f = new Fields("", JsonReader.readObject(text));
         f.schema(SCHEMA);
         boolean readOnly = f.flag("readOnly", false);
+        Settings settings = new Settings(f.text("description").map(SiteProfile::description), f.text("timeout").map(t ->
+                timeout("timeout", t)), f.flag("anomalyReports", false));
         Map<String, Cpu> cpus = new LinkedHashMap<>();
         f.object("cpus").ifPresent(m -> m.all((cpu, value) -> cpus.put(name(m.path(), cpu), cpu(value))));
         List<Writable> writable = new ArrayList<>();
@@ -190,7 +208,7 @@ public record SiteProfile(String name, boolean readOnly, Map<String, Cpu> cpus, 
             m.end();
         });
         f.end();
-        return new SiteProfile(name, readOnly, cpus, writable, variables);
+        return new SiteProfile(name, readOnly, cpus, writable, variables, settings);
     }
 
     /**
@@ -207,6 +225,31 @@ public record SiteProfile(String name, boolean readOnly, Map<String, Cpu> cpus, 
                     + "characters at most: " + name);
         }
         return name;
+    }
+
+    private static String description(String text) {
+        if (text.length() > DESCRIPTION || text.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("description must be one line, " + DESCRIPTION + " characters at most");
+        }
+        return text;
+    }
+
+    /**
+     * Checks a time to wait for an answer.
+     *
+     * @throws IllegalArgumentException if it is not 50ms to 1m
+     */
+    public static String timeout(String path, String text) {
+        Duration d;
+        try {
+            d = ValueText.duration(text);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(path + " has a unit: 500ms, 5s", e);
+        }
+        if (d.compareTo(Limits.TIMEOUT_MIN) < 0 || d.compareTo(Limits.TIMEOUT_MAX) > 0) {
+            throw new IllegalArgumentException(path + " must be 50ms to 1m");
+        }
+        return text;
     }
 
     private static Cpu cpu(Fields f) {

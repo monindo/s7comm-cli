@@ -16,6 +16,19 @@ Each change passes these steps in order:
 
 `checkout` asks one time for all the writes of its plan. Each write then has its own lines.
 
+## The site of the page
+
+The page of `ui` can change its site. These rules keep a request away from the wrong plant:
+
+- Before you choose a site, the program itself refuses each request to a CPU.
+- A change of the site stops the live values, and drops each plan that waits for an answer. A write that is being sent is never cut.
+- Each request of the page names the site that it was made for. The program refuses a request for another one.
+- A certificate that you trust counts for one CPU of one site, until the program ends.
+- A lock of the start stays for each site. The lock of a profile counts too. The page can set this lock, and never removes it.
+
+The page and `s7 site` write a profile only after you see what they write, or on your command. They never add to what an agent may write.
+`s7 site add --replace` replaces the whole profile, so it also removes that list.
+
 ## probe-write
 
 `probe` sends no change. `probe-write` changes the values that you name, then puts them back. Only a person can run it, in a

@@ -1,5 +1,5 @@
 {
-  "name": "Monindo",
+  "vendor": "Monindo",
   "tool": "s7",
   "protocol": "S7comm",
   "purpose": "Workbench for SIMATIC S7 CPUs",
@@ -9,14 +9,12 @@
   "notice": "SIMATIC, S7, STEP 7 and TIA Portal are trademarks of Siemens AG. This product is not affiliated with Siemens AG and is not endorsed by it.",
   "themes": {
     "light": {
-      "background": "#F4F5F7", "surface": "#FFFFFF", "on-background": "#1B1D21", "on-surface": "#1B1D21",
-      "primary": "#4350A8", "on-primary": "#FFFFFF", "secondary": "#5B606B", "on-secondary": "#FFFFFF",
-      "success": "#1E7A3C", "warning": "#8A5A00", "error": "#B3261E", "info": "#4350A8"
+      "background": "#F3F4F6", "surface": "#FFFFFF", "raised": "#EAECEF", "line": "#D5D9DD", "text": "#1B1F23", "muted": "#59616A",
+      "accent": "#2B5C94", "on-accent": "#FFFFFF", "ok": "#1A7037", "warning": "#8A5A00", "error": "#B3261E"
     },
     "dark": {
-      "background": "#15171A", "surface": "#1E2125", "on-background": "#E6E8EB", "on-surface": "#E6E8EB",
-      "primary": "#A9B4F4", "on-primary": "#15171A", "secondary": "#A3A8B3", "on-secondary": "#15171A",
-      "success": "#6FCF8A", "warning": "#F0B849", "error": "#FF8A80", "info": "#A9B4F4"
+      "background": "#14171B", "surface": "#1C2025", "raised": "#2A3037", "line": "#343A41", "text": "#E6E9EC", "muted": "#A0A8B0",
+      "accent": "#8DB8E8", "on-accent": "#14171B", "ok": "#6CC98A", "warning": "#E3B341", "error": "#F2938C"
     }
   }
 }

@@ -25,10 +25,13 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,15 +68,19 @@ class UiTest {
     }
 
     private void ui(String... globals) throws Exception {
+        ui(d -> false, new StringWriter(), globals);
+    }
+
+    private void ui(Predicate<Path> browser, StringWriter err, String... globals) throws Exception {
         PipedWriter out = new PipedWriter();
         BufferedReader from = new BufferedReader(new PipedReader(out, 1 << 16));
         CompletableFuture<Integer> code = new CompletableFuture<>();
         String[] args = java.util.stream.Stream.concat(java.util.stream.Stream.of("ui", "--for", "60s"),
                 java.util.Arrays.stream(globals)).toArray(String[]::new);
         PrintWriter o = new PrintWriter(out, true);
-        PrintWriter e = new PrintWriter(new StringWriter(), true);
+        PrintWriter e = new PrintWriter(err, true);
         server = Thread.ofPlatform().start(() -> code.complete(Main.run(cpu.console(o, e,
-                InputStream.nullInputStream()), o, e, args)));
+                InputStream.nullInputStream()).withBrowser(browser), o, e, args)));
         URI url = URI.create(from.readLine());
         base = "http://127.0.0.1:" + url.getPort();
         token = url.getQuery().substring("token=".length());
@@ -124,7 +131,7 @@ class UiTest {
     }
 
     private Map<String, Object> job(String operation, String arguments) throws Exception {
-        return ended(api("/api/jobs", "{\"operation\":\"" + operation + "\",\"arguments\":" + arguments + "}").get("job"));
+        return ended(api("/api/jobs", "{\"operation\":\"" + operation + "\",\"site\":1,\"arguments\":" + arguments + "}").get("job"));
     }
 
     private String result(String operation, String arguments) throws Exception {
@@ -132,7 +139,7 @@ class UiTest {
     }
 
     private static String plan(Map<String, Object> job) {
-        return "{\"plan\":\"" + job.get("plan") + "\"}";
+        return "{\"site\":1,\"plan\":\"" + job.get("plan") + "\"}";
     }
 
     @Test
@@ -231,7 +238,7 @@ class UiTest {
     void liveValuesComeUntilTheStopAndAPageThatLoadsAgainGetsThem() throws Exception {
         cpu.profile("");
         ui("--site", "lab");
-        Object live = api("/api/jobs", "{\"operation\":\"watch\",\"arguments\":{\"cpu\":\"press\",\"addresses\":[\"counter\"],"
+        Object live = api("/api/jobs", "{\"operation\":\"watch\",\"site\":1,\"arguments\":{\"cpu\":\"press\",\"addresses\":[\"counter\"],"
                 + "\"interval\":\"50ms\"}}").get("job");
         long last = 0;
         List<Object> values = new java.util.ArrayList<>();
@@ -286,6 +293,19 @@ class UiTest {
     }
 
     @Test
+    void takesAFileWhoseNameHasTheCharactersThatABrowserLeavesInAnAddress() throws Exception {
+        ui();
+        // A browser escapes neither ! ~ * ' ( ) nor the letters: a copy of a file is often "plan (1).json".
+        HttpResponse<String> taken = send(page("/api/files?name=plan%20(1)!~*'.json").header("Origin", base)
+                .header("Content-Type", "application/octet-stream").POST(BodyPublishers.ofString("{}")));
+        assertThat(taken.statusCode()).as(taken.body()).isEqualTo(200);
+        assertThat(JsonReader.readObject(taken.body())).containsEntry("name", "plan__1_____.json").containsEntry("size", 2L);
+        HttpResponse<String> refused = send(page("/api/files?name=a/b").header("Origin", base)
+                .header("Content-Type", "application/octet-stream").POST(BodyPublishers.ofString("{}")));
+        assertThat(refused.statusCode()).isEqualTo(400);
+    }
+
+    @Test
     void theOptionsAreChecked() {
         assertThat(cpu.run("ui", "--port", "70000").code()).isEqualTo(2);
         assertThat(cpu.run("ui", "--for", "x").code()).isEqualTo(2);
@@ -315,5 +335,212 @@ class UiTest {
         assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> UiServer.start(new InetSocketAddress("0.0.0.0", 0),
                 (args, change, confirmer, stop, out, err) -> 0, UiSession.plain("1", dir), java.time.Clock.systemUTC(),
                 l -> { }))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theBrowserGetsAPrivateFileAndNotTheKey() throws Exception {
+        CompletableFuture<Path> given = new CompletableFuture<>();
+        CompletableFuture<String> content = new CompletableFuture<>();
+        StringWriter err = new StringWriter();
+        ui(d -> {
+            try {
+                content.complete(Files.readString(d.resolve("open.html")));
+            } catch (IOException e) {
+                content.completeExceptionally(e);
+            }
+            return given.complete(d);
+        }, err, "--open");
+        assertThat(content.get(10, TimeUnit.SECONDS)).contains("0;url=" + base + "/?token=" + token).doesNotContain("@");
+        Path directory = given.get(10, TimeUnit.SECONDS);
+        assertThat(directory.toString()).doesNotContain(token);
+
+        // A browser that comes from a local file: a redirect would lose the strict cookie.
+        HttpResponse<String> r = send(HttpRequest.newBuilder(URI.create(base + "/?token=" + token))
+                .header("Sec-Fetch-Site", "cross-site"));
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.headers().firstValue("Set-Cookie").orElseThrow()).contains("SameSite=Strict");
+        assertThat(r.body()).contains("0;url=/\"").doesNotContain(token);
+        assertThat(directory.resolve("open.html")).doesNotExist();
+        assertThat(err.toString()).doesNotContain("cannot be started");
+        assertThat(send(HttpRequest.newBuilder(URI.create(base + "/?token=0")).header("Sec-Fetch-Site", "cross-site"))
+                .statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void aBrowserThatDoesNotStartLeavesThePage() throws Exception {
+        StringWriter err = new StringWriter();
+        ui(d -> false, err, "--open");
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!err.toString().contains("Open the address yourself") && System.nanoTime() < end) {
+            Thread.sleep(10);
+        }
+        assertThat(err.toString()).contains("the browser cannot be started. Open the address yourself.");
+        assertThat(send(page("/")).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void theProgramOfTheBrowserIsFixed() {
+        assertThat(Browser.program("Mac OS X", dir).command()).containsExactly("/usr/bin/open", "open.html");
+        assertThat(Browser.program("Windows 11", dir).command()).containsExactly("rundll32", "url.dll,FileProtocolHandler",
+                "open.html");
+        ProcessBuilder linux = Browser.program("Linux", dir);
+        assertThat(linux.command()).containsExactly("xdg-open", "open.html");
+        assertThat(linux.directory()).isEqualTo(dir.toFile());
+        assertThat(linux.environment()).doesNotContainKey("S7_PASSWORD");
+    }
+
+    private static final String TASK = "{\"operation\":\"%s\",\"site\":%d,\"arguments\":%s}";
+
+    /** Makes a site with the test CPU under the name {@code press}. */
+    private void site(String name, String more) throws IOException {
+        cpu.profile(more);
+        Path sites = dir.resolve("config").resolve("sites");
+        Files.move(sites.resolve("lab.json"), sites.resolve(name + ".json"));
+    }
+
+    private Object info(String key) throws Exception {
+        return JsonReader.readObject(send(page("/api/info")).body()).get(key);
+    }
+
+    @Test
+    void thePersonChoosesTheSiteAndTheLockOfTheStartStays() throws Exception {
+        site("a", "");
+        site("b", ", \"readOnly\": true, \"description\": \"Hall 2\", \"timeout\": \"4s\"");
+        ui("--timeout", "2s");
+        assertThat(info("chosen")).isEqualTo(false);
+        assertThat(post("/api/jobs", TASK.formatted("info", 1, "{\"cpu\":\"press\"}")).statusCode()).isEqualTo(409);
+        assertThat(info("timeout").toString()).contains("2s", "start");
+
+        assertThat(post("/api/site", "{\"name\":\"none\"}").statusCode()).isEqualTo(400);
+        assertThat(post("/api/site", "{\"name\":\"../a\"}").statusCode()).isEqualTo(400);
+        assertThat(api("/api/site", "{\"name\":\"a\"}")).containsEntry("site", "a").containsEntry("epoch", 2L).containsEntry("readOnly", null);
+        String write = "{\"cpu\":\"press\",\"address\":\"counter\",\"values\":[\"9\"]}";
+        Map<String, Object> planned = ended(api("/api/jobs", TASK.formatted("write", 2, write)).get("job"));
+        assertThat(planned.get("site")).isEqualTo("a");
+        assertThat(planned.get("plan")).isNotNull();
+
+        // The plan of the first site ends with it, and the profile of the second one applies: its lock, and its time.
+        assertThat(api("/api/site", "{\"name\":\"b\"}").get("readOnly")).asString().contains("read-only");
+        assertThat(info("description")).isEqualTo("Hall 2");
+        assertThat(info("timeout").toString()).contains("4s", "profile");
+        assertThat(post("/api/jobs", "{\"site\":3,\"plan\":\"" + planned.get("plan") + "\"}").statusCode()).isEqualTo(410);
+        assertThat(post("/api/jobs", "{\"site\":2,\"plan\":\"" + planned.get("plan") + "\"}").statusCode()).isEqualTo(409);
+        assertThat(ended(api("/api/jobs", TASK.formatted("write", 3, write)).get("job")).get("error")).asString().contains("read-only");
+        assertThat(cpu.counter()).isEqualTo(7);
+
+        // The last sites are in the memory, and the audit trail names the site of a change.
+        assertThat(info("memory").toString()).contains("lastSite=b", "site=a");
+        api("/api/site", "{\"name\":\"a\"}");
+        planned = ended(api("/api/jobs", TASK.formatted("write", 4, write)).get("job"));
+        ended(api("/api/jobs", "{\"site\":4,\"plan\":\"" + planned.get("plan") + "\"}").get("job"));
+        assertThat(cpu.counter()).isEqualTo(9);
+        assertThat(Files.readString(cpu.audit())).contains("\"site\":\"a\"");
+    }
+
+    @Test
+    void theLockOfTheStartHoldsForEachSite() throws Exception {
+        site("a", "");
+        ui("--read-only");
+        assertThat(api("/api/site", "{\"name\":\"a\"}").get("readOnly")).asString().contains("--read-only");
+        assertThat(api("/api/site", "{}").get("readOnly")).asString().contains("--read-only");
+    }
+
+    @Test
+    void thePageChangesAProfileAfterAQuestionOnly() throws Exception {
+        cpu.profile("");
+        ui("--site", "lab");
+        Object id = api("/api/jobs", TASK.formatted("site-set", 1, "{\"profile\":\"lab\",\"description\":\"Hall 1\",\"cpuLines\":[\"tank=192.0.2.9\"]}"))
+                .get("job");
+        Map<String, Object> asks = null;
+        for (int i = 0; i < 500 && (asks == null || asks.get("asking") == null); i++) {
+            asks = object(((List<?>) JsonReader.readObject(send(page("/api/jobs")).body()).get("jobs")).getLast());
+            Thread.sleep(5);
+        }
+        assertThat(String.valueOf(asks.get("question"))).contains("files", "Change the site profile lab?", "Hall 1", "tank=192.0.2.9", "lab.json");
+        assertThat(info("description")).isNull();
+        assertThat(post("/api/answer", "{\"job\":\"" + id + "\",\"question\":\"" + asks.get("asking") + "\",\"yes\":true}").statusCode())
+                .isEqualTo(200);
+        assertThat(ended(id)).containsEntry("code", 0L);
+        // The open site has the new settings, under a new number.
+        assertThat(info("description")).isEqualTo("Hall 1");
+        assertThat(info("epoch")).isEqualTo(2L);
+        assertThat(post("/api/jobs", TASK.formatted("site-remove", 2, "{\"profile\":\"lab\"}")).body()).contains("is open");
+    }
+
+    @Test
+    void theSettingsOfTheSessionAndTheMemoryAreChecked() throws Exception {
+        ui("127.0.0.1");
+        assertThat(info("chosen")).isEqualTo(true);
+        assertThat(api("/api/session", "{\"timeout\":\"7s\",\"anomalyReports\":true}").toString()).contains("7s", "session");
+        assertThat(ended(api("/api/jobs", TASK.formatted("info", 1, "{\"cpu\":\"127.0.0.1\",\"port\":" + cpu.port() + "}")).get("job"))
+                .get("command")).asString().contains("--timeout=7s", "--anomaly-reports");
+        assertThat(post("/api/session", "{\"timeout\":\"1h\"}").statusCode()).isEqualTo(400);
+        assertThat(post("/api/memory", "{\"theme\":\"dark\",\"device\":{\"host\":\"192.0.2.1\"}}").statusCode()).isEqualTo(200);
+        assertThat(post("/api/memory", "{\"password\":\"x\"}").statusCode()).isEqualTo(400);
+        assertThat(post("/api/memory", "{}").statusCode()).isEqualTo(400);
+        assertThat(info("memory").toString()).contains("dark", "192.0.2.1");
+        assertThat(post("/api/memory", "{\"forget\":true}").statusCode()).isEqualTo(200);
+        assertThat(info("memory").toString()).contains("dark").doesNotContain("192.0.2.1");
+    }
+
+    @Test
+    void thePersonQuitsInThePage() throws Exception {
+        cpu.profile("");
+        ui("--site", "lab");
+        assertThat(send(page("/api/quit").header("Origin", "http://example.com").header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString("{}"))).statusCode()).isEqualTo(403);
+        api("/api/jobs", TASK.formatted("watch", 1, "{\"cpu\":\"press\",\"addresses\":[\"counter\"],\"interval\":\"100ms\"}"));
+        HttpResponse<String> asks = post("/api/quit", "{}");
+        assertThat(asks.statusCode()).isEqualTo(409);
+        assertThat(asks.body()).contains("tasks");
+        assertThat(post("/api/quit", "{\"stop\":true}").statusCode()).isEqualTo(200);
+        assertThat(server.join(java.time.Duration.ofSeconds(20))).isTrue();
+        server = null;
+    }
+
+    @Test
+    void theRunEndsWithoutAPageButNeverDuringATask() throws Exception {
+        CompletableFuture<Void> end = new CompletableFuture<>();
+        UiSession session = UiSession.plain("1", dir);
+        try (UiServer s = UiServer.start(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0),
+                (args, change, confirmer, stop, out, err) -> {
+                    end.join();
+                    return 0;
+                }, session, java.time.Clock.systemUTC(), t -> { })) {
+            URI url = s.url();
+            base = "http://127.0.0.1:" + url.getPort();
+            cookie = send(HttpRequest.newBuilder(url)).headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+            java.time.Duration idle = java.time.Duration.ofMillis(300);
+            assertThat(s.await(java.time.Duration.ofMillis(100), java.util.Optional.of(idle))).isEmpty();
+            api("/api/jobs", TASK.formatted("version", 1, "{}"));
+            assertThat(s.await(java.time.Duration.ofMillis(900), java.util.Optional.of(idle))).isEmpty();
+            end.complete(null);
+            assertThat(s.await(java.time.Duration.ofSeconds(20), java.util.Optional.of(idle)).orElseThrow()).contains("--idle");
+        }
+    }
+
+    @Test
+    void theAddressOfThePageIsOneOfThisComputer() {
+        for (String listen : List.of("0.0.0.0:80", "192.0.2.1:80", "example.com:80", "127.0.0.1", "127.0.0.1:99999", "[::]:80")) {
+            assertThat(cpu.run("ui", "--listen", listen).code()).as(listen).isEqualTo(2);
+        }
+        assertThat(cpu.run("ui", "--listen", "127.0.0.1:0", "--port", "80").err()).contains("not both");
+        assertThat(cpu.run("ui", "--idle", "10s").err()).contains("1m or more");
+        assertThat(cpu.run("ui", "--listen", "localhost:0", "--duration", "50ms", "--idle", "1m").out()).startsWith("http://127.0.0.1:");
+    }
+
+    @Test
+    void theFilesOfATaskComeAsOneArchive() throws Exception {
+        cpu.profile("");
+        ui("--site", "lab");
+        Map<String, Object> survey = job("survey", "{\"snapshots\":true}");
+        assertThat((List<?>) survey.get("files")).isNotEmpty();
+        HttpResponse<byte[]> zip = http.send(page("/api/jobs/" + survey.get("job") + "/archive").build(), BodyHandlers.ofByteArray());
+        assertThat(zip.headers().firstValue("Content-Disposition").orElseThrow()).contains("attachment", "files.zip");
+        try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip.body()))) {
+            assertThat(in.getNextEntry().getName()).doesNotContain("/", "\\").endsWith(".json");
+            assertThat(in.readAllBytes()).isNotEmpty();
+        }
+        assertThat(send(page("/api/jobs/" + "0".repeat(32) + "/archive")).statusCode()).isEqualTo(404);
     }
 }

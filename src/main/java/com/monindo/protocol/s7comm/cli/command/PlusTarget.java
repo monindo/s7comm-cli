@@ -33,7 +33,7 @@ abstract class PlusTarget extends BaseCommand {
     private String host;
 
     @Option(names = "--site", paramLabel = "PROFILE", description = "The site profile. It can give the host, the port, the "
-            + "timeout and the certificate. Also with S7_SITE in the environment.")
+            + "timeout and the certificate. Also with S7_SITE in the environment. Default: that of s7 site use.")
     private String site;
 
     @Option(names = "--port", description = "The TCP port. Default: 102.")
@@ -86,8 +86,7 @@ abstract class PlusTarget extends BaseCommand {
                     ? Optional.empty() : plus.flatMap(SiteProfile.Plus::certificate)).orElse(null),
                     Optional.ofNullable(publicKey).or(() -> plus.flatMap(SiteProfile.Plus::publicKey)).orElse(null),
                     Optional.ofNullable(user).or(() -> plus.flatMap(SiteProfile.Plus::user)).orElse(null));
-            Duration wait = CpuOptions.timeout(Optional.ofNullable(timeout).or(() -> cpu.flatMap(SiteProfile.Cpu::timeout))
-                    .orElse("5s"));
+            Duration wait = CpuOptions.timeout(timeout, cpu, profile, "5s");
             target = new Target(host, cpu.map(SiteProfile.Cpu::host).orElse(host), Optional.ofNullable(port)
                     .or(() -> cpu.flatMap(SiteProfile.Cpu::port)).orElse(S7PlusClient.DEFAULT_PORT), 0, ConnectionType.PG,
                     null, null, wait, false, Map.of(), profile, session);

@@ -132,7 +132,6 @@ s7 read 192.0.2.10 --slot 2 DB1.DBD4:REAL
   without TLS works after an explicit option.
 - On a terminal the output is a table. In a pipe it is JSON, with a schema name.
 - The exit codes are stable: see [Commands](docs/reference/commands.md).
-- Not yet tried on a physical CPU.
 
 ## Documentation
 

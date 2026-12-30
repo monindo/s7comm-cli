@@ -1,10 +1,10 @@
 // The values of all the CPUs in one place, with their trends.
 
-import { button, c, device, empty, pane, primary, problem, state, view } from '../kit.js';
+import { button, c, device, empty, pane, primary, problem, view } from '../kit.js';
 import { icons } from '../icons.js';
-import { health } from '../link.js';
+import { chips } from '../link.js';
 import { go, open, store } from '../store.js';
-import { LiveOptions, Trend, ValueTable, collected, csv, label, readValues, shown, toggle, where } from '../values.js';
+import { LiveOptions, Pace, Trend, ValueTable, collected, csv, label, readValues, shown, toggle, where } from '../values.js';
 
 const { h, ref, onUnmounted } = Vue;
 const MOST_TRENDS = 12;
@@ -22,8 +22,8 @@ export const Watch = {
       const on = cpus.filter((x) => x.live);
       const all = (v) => cpus.forEach((x) => { if (Boolean(x.live) !== v) { toggle(x, v); } });
       return view('Watch', 'The values of all your CPUs in one place, with their trends. Reads only.', cpus.length ? [
-        c('VSwitch', { label: 'Live for all', color: 'primary', hideDetails: true, density: 'compact', class: 'live', title: 'Reads every ' + store.live.interval,
-          modelValue: on.length === cpus.length, 'onUpdate:modelValue': all }),
+        c('VSwitch', { label: 'Live for all', color: 'primary', hideDetails: true, density: 'compact', class: 'live',
+          modelValue: on.length === cpus.length, 'onUpdate:modelValue': all }), Pace(),
         button('Read again', () => cpus.forEach(readValues), { prependIcon: icons.refresh }),
         button('Save CSV', () => csv(cpus), { prependIcon: icons.download, disabled: !collected(cpus) })] : null, [
         !store.cpus.length ? h('div', { class: 'pane' }, empty('No CPU yet', 'Add a CPU first. Its values then come here.', primary('Go to the site', () => go('site'))))
@@ -32,7 +32,7 @@ export const Watch = {
         cpus.map((cpu) => {
           const trends = cpu.entries.filter((e) => e.count > 1).slice(0, MOST_TRENDS);
           return pane(null, null, [
-            h('div', { class: 'row mb-2' }, [h('h2', {}, device(cpu.name)), state(...health(cpu)), c('VSpacer'),
+            h('div', { class: 'row mb-2' }, [h('h2', {}, device(cpu.name)), chips(cpu), c('VSpacer'),
               c('VSwitch', { label: 'Live', color: 'primary', hideDetails: true, density: 'compact', class: 'live', 'aria-label': 'Live for ' + cpu.name,
                 modelValue: Boolean(cpu.live), 'onUpdate:modelValue': (v) => toggle(cpu, v) }),
               button('Open the CPU', () => open(cpu, 'values'), { size: 'small', prependIcon: icons.right })]),
@@ -40,7 +40,7 @@ export const Watch = {
             trends.length ? h('div', { class: 'trends mb-3' }, trends.map((e) => h('div', { class: 'trend-card', key: where(e) }, [
               h('div', { class: 'd-flex align-center ga-2' }, [h('span', { class: 'cut grow strong' }, device(label(e))), h('span', { class: 'num' }, shown(e))]),
               h(Trend, { item: e, live: Boolean(cpu.live) })]))) : null,
-            h(ValueTable, { cpu: cpu, now: now.value, onSelect: (e) => { if (e) { open(cpu, 'values'); } } })], { key: store.cpus.indexOf(cpu) });
+            h(ValueTable, { cpu: cpu, now: now.value, onSelect: (e) => { if (e) { open(cpu, 'values', label(e)); } } })], { key: store.cpus.indexOf(cpu) });
         }),
         cpus.length ? LiveOptions() : null]);
     };

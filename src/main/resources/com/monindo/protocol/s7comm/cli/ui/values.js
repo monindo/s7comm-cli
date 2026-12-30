@@ -1,11 +1,11 @@
 // The values of a CPU, by address and by name in one list: a read, live values with their trends, and a write.
 
-import { age, button, c, caution, change, detailHead, device, did, empty, facts, field, first, fromTo, hint, icon, items, locked, more, plain, press,
-  problem, progress, split, term, termed, tick } from './kit.js';
+import { begin, age, button, c, caution, change, detailHead, device, did, empty, facts, field, first, hint, icon, items, locked, more, plain, press,
+  problem, progress, select, split, state, term, termed, tick } from './kit.js';
 import { cancel, run, saveText, send, stream } from './api.js';
 import { Trust, classic, named as plus, opened } from './link.js';
 import { icons } from './icons.js';
-import { say, store } from './store.js';
+import { pick, say, store } from './store.js';
 
 const { h, reactive, ref, computed, markRaw, onUnmounted, watch } = Vue;
 
@@ -14,6 +14,8 @@ const MAX_VALUES = 100;
 const MOST = 3600;
 const MAX_LIVE = 5;
 const ROW = 30;
+// After this time, a value that nobody follows is old.
+const OLD = 30000;
 
 export const label = (e) => e.name || e.address || e.variable;
 export const where = (e) => e.address || e.variable;
@@ -59,6 +61,7 @@ export async function readValues(cpu) {
     }
   }
   cpu.valueProblem = failed;
+  cpu.readAt = Date.now();
 }
 
 /**
@@ -160,12 +163,17 @@ export function restart(cpu) {
 
 export const toggle = (cpu, on) => (on ? live(cpu) : still(cpu));
 
-/** The pace of Live, for every CPU. A change applies at once. */
+const again = () => store.cpus.filter((x) => x.live).forEach(restart);
+const PACES = [['500ms', '500 ms'], ['1s', '1 s'], ['2s', '2 s'], ['5s', '5 s'], ['10s', '10 s'], ['30s', '30 s'], ['1m', '1 min']];
+
+/** The choice of the interval, after a switch of Live. It is the same for every CPU, and a change applies at once. */
+export const Pace = () => select('', store.live, 'interval', PACES.map(([value, title]) => ({ value: value, title: 'every ' + title })), { class: 'pace', 'aria-label': 'Interval of Live',
+  title: 'The time between two reads', 'onUpdate:modelValue': (v) => { store.live.interval = v; again(); } });
+
+/** The other options of Live, for every CPU. A change applies at once. */
 export const LiveOptions = () => {
-  const again = () => store.cpus.filter((x) => x.live).forEach(restart);
   const l = store.live;
   return more(h('div', { class: 'fields' }, [
-    field('Interval', l, 'interval', { hint: 'For example 500ms or 2s', term: 'interval', onChange: again }),
     field('Longest time', l, 'duration', { hint: 'For example 10m or 1h', onChange: again }),
     field('Stop after this number of changes', l, 'count', { type: 'number', min: 1, hint: 'Empty: no such limit', onChange: again }),
     tick('Let the CPU send the changes', l, 'subscribe', { term: 'subscribe', 'onUpdate:modelValue': (v) => { l.subscribe = v; again(); } })]),
@@ -246,28 +254,29 @@ function example(type, array) {
 /** The dialog of a write. It has no brand: the change is the only thing. */
 export const WriteDialog = {
   setup: () => () => c('VDialog', { modelValue: edit.open, 'onUpdate:modelValue': (v) => { if (!v) { leave(); } }, maxWidth: 560,
-    persistent: edit.busy, 'aria-label': edit.step === 'confirm' ? 'Write this value?' : 'Write a value' }, () => (edit.entry ? c('VCard', {}, () => [
+    persistent: edit.busy, 'aria-label': edit.step === 'confirm' ? 'Write this value?' : 'Write a value' }, () => (edit.entry ? c('VCard', { 'data-confirm': edit.step === 'confirm' ? (byName(edit.entry) ? 'plus-write' : 'write') : undefined }, () => [
     h('h2', { class: 'dialog-title' }, edit.step === 'confirm' ? 'Write this value?' : ['Write ', device(label(edit.entry))]),
     h('div', { class: 'dialog-body' }, [
       edit.error ? problem(edit.error) : null,
-      edit.step === 'confirm' ? [h('p', { class: 'mb-3' }, ['CPU ', h('b', {}, device(edit.cpu.name))]), items(edit.question),
+      edit.step === 'confirm' ? [h('p', { class: 'mb-3' }, ['CPU ', h('b', {}, device(edit.cpu.name)), store.info.site ? [' · site ', h('b', {}, device(store.info.site))] : null]), items(edit.question),
         edit.unchecked ? caution('The CPU does not check that its program is still the same.', { class: 'caution mt-3' }) : null,
-        hint('Nothing is sent if the value in the CPU changed after this question.', { class: 'hint mt-3' })]
+        hint('Nothing is sent if the value changed after this question. No answer in 5 minutes means no.', { class: 'hint mt-3' }),
+        hint('Way back: Undo, in Changes.')]
         : h('form', { id: 'write-form', onSubmit: (e) => { e.preventDefault(); plan(); } }, [
           facts([['CPU', edit.cpu.name], [byName(edit.entry) ? 'Name' : 'Address', h('span', { class: 'mono' }, where(edit.entry))],
             ['Type', edit.entry.type], ['Value now', edit.entry.text]]),
           edit.entry.boolean !== null && !edit.entry.array
             ? c('VBtnToggle', { class: 'mt-4', modelValue: edit.value, 'onUpdate:modelValue': (v) => { edit.value = v; }, mandatory: true, color: 'primary',
               variant: 'outlined', divided: true, 'aria-label': 'New value' }, () => [c('VBtn', { value: 'true' }, 'true'), c('VBtn', { value: 'false' }, 'false')])
-            : c('VTextField', { class: 'mt-4', label: 'New value', autofocus: true, maxlength: 1000, variant: 'outlined', modelValue: edit.value,
+            : c('VTextField', { class: 'mt-4', label: 'New value', ...begin, maxlength: 1000, variant: 'outlined', modelValue: edit.value,
               hint: example(edit.entry.type, edit.entry.array), persistentHint: true, 'onUpdate:modelValue': (v) => { edit.value = v; } }),
           byName(edit.entry) ? more([tick('Write also when the CPU cannot check its program', edit, 'unchecked', { term: 'uncheckedProgram' }),
             edit.unchecked ? caution('If somebody loads another program at this moment, the value can go to another variable. This counts for this write only.') : null])
             : null])]),
     h('div', { class: 'dialog-actions' }, [
       // In the question, "Cancel" has the focus: Enter sends nothing.
-      c('VBtn', { key: edit.step, variant: 'text', disabled: edit.busy && edit.step === 'confirm', onClick: leave, ...(edit.step === 'confirm' ? first : {}) }, 'Cancel'),
-      edit.step === 'confirm' ? c('VBtn', { key: 'send', color: 'primary', variant: 'flat', loading: edit.busy, onClick: confirm }, 'Send')
+      c('VBtn', { key: edit.step, variant: 'text', disabled: edit.busy && edit.step === 'confirm', onClick: leave, ...(edit.step === 'confirm' ? { id: 'cancel', ...first } : {}) }, 'Cancel'),
+      edit.step === 'confirm' ? c('VBtn', { key: 'send', id: 'send', color: 'primary', variant: 'flat', loading: edit.busy, onClick: confirm }, 'Send')
         : c('VBtn', { key: 'review', type: 'submit', form: 'write-form', color: 'primary', variant: 'outlined', loading: edit.busy }, 'Review the change…')])]) : null))
 };
 
@@ -344,7 +353,7 @@ export function shown(e) {
     return h('span', { class: 'd-inline-flex align-center ga-1' }, [icon(e.boolean ? 'lampOn' : 'lampOff',
       { color: e.boolean ? 'primary' : 'secondary', size: 'x-small' }), String(e.boolean)]);
   }
-  return e.at ? device(e.text === '' ? '(empty)' : e.text) : h('span', { class: 'quiet' }, 'Not read');
+  return e.at ? device(e.text === '' ? '(empty)' : e.text) : h('span', { class: 'quiet' }, 'not read');
 }
 
 /** The list of values of one CPU. A row opens its detail. */
@@ -354,7 +363,7 @@ export const ValueTable = {
   setup: (props, { emit }) => () => {
     const cpu = props.cpu;
     const mixed = cpu.entries.some(byName) && cpu.entries.some((e) => !byName(e));
-    return c('VTable', { class: 'pane flush values', fixedHeader: true }, () => [
+    return c('VTable', { class: 'pane flush values', fixedHeader: true, 'data-list': '' }, () => [
       h('thead', {}, h('tr', {}, [h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, mixed ? 'Address or name' : cpu.entries.some(byName) ? 'Name in the CPU' : 'Address'),
         h('th', { scope: 'col' }, 'Type'), h('th', { scope: 'col', class: 'num' }, 'Value'), h('th', { scope: 'col', class: 'trend-cell' }, 'Trend'),
         h('th', { scope: 'col' }, 'Read'), props.actions ? h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Actions')) : null])),
@@ -365,7 +374,7 @@ export const ValueTable = {
         h('td', { class: 'quiet' }, e.type || ''),
         h('td', { class: ['num', e.changes ? 'changed' : ''], key: 'v' + e.changes }, shown(e)),
         h('td', { class: 'trend-cell' }, spark(e)),
-        h('td', { class: 'quiet text-no-wrap' }, cpu.live ? 'live' : e.at ? age(e.at, props.now) : ''),
+        h('td', { class: 'quiet text-no-wrap' }, cpu.live ? 'live' : e.at ? [age(e.at, props.now), props.now - e.at > OLD ? state('quiet', 'old', { class: 'chip chip-quiet ml-2' }) : null] : ''),
         props.actions ? h('td', { class: 'text-right text-no-wrap' }, [
           store.info.readOnly || e.error || !e.at ? null : c('VBtn', { icon: icons.edit, size: 'small', variant: 'text',
             'aria-label': 'Write ' + label(e) + '…', title: 'Write…', onClick: (ev) => { ev.stopPropagation(); write(cpu, e); } }),
@@ -545,7 +554,9 @@ export const Values = {
     const failure = ref(null);
     const busy = ref(false);
     const now = ref(Date.now());
-    const selected = ref(null);
+    // The value whose detail is open is in the address.
+    const selected = computed(() => props.cpu.entries.find((e) => label(e) === store.route.item) || null);
+    const select_ = (e) => pick(e ? label(e) : '');
     const names = ref(false);
     const clock = setInterval(() => { now.value = Date.now(); }, 1000);
     onUnmounted(() => clearInterval(clock));
@@ -554,7 +565,7 @@ export const Values = {
       refresh();
     }
     // After a write, the detail of its value opens: the result is there.
-    watch(() => last.count, () => { if (props.cpu.entries.includes(last.entry)) { names.value = false; selected.value = last.entry; } });
+    watch(() => last.count, () => { if (props.cpu.entries.includes(last.entry)) { names.value = false; select_(last.entry); } });
     const submit = async (e) => {
       e.preventDefault();
       const wanted = String(text.value || '').trim();
@@ -575,8 +586,8 @@ export const Values = {
     });
     return () => {
       const cpu = props.cpu;
-      const one = selected.value && cpu.entries.includes(selected.value) ? selected.value : null;
-      const detail = one ? h(Detail, { cpu: cpu, item: one, now: now.value, onClose: () => { selected.value = null; } })
+      const one = selected.value;
+      const detail = one ? h(Detail, { cpu: cpu, item: one, now: now.value, onClose: () => select_(null) })
         : names.value ? h(Names, { cpu: cpu, onClose: () => { names.value = false; } }) : null;
       return h('div', {}, [
         h('form', { class: 'row mb-1', onSubmit: submit }, [
@@ -585,7 +596,7 @@ export const Values = {
             list: 'names-of-the-cpu', modelValue: text.value, 'onUpdate:modelValue': (v) => { text.value = v || ''; failure.value = null; } }),
           h('datalist', { id: 'names-of-the-cpu' }, suggestions.value.map((s) => h('option', { key: s, value: s }))),
           button('Add', undefined, { type: 'submit', prependIcon: icons.add, loading: busy.value }),
-          button('Browse the names', () => { selected.value = null; names.value = !names.value; }, { prependIcon: icons.tree, active: names.value && !one }),
+          button('Browse the names', () => { select_(null); names.value = !names.value || Boolean(one); }, { prependIcon: icons.tree, active: names.value && !one }),
           c('VSpacer'),
           button('Save CSV', () => csv([cpu]), { prependIcon: icons.download, disabled: !collected([cpu]), title: 'The values that Live collected' })]),
         h('p', { class: 'hint d-flex align-center mb-3' }, ['An address with its type, for example DB1.DBD4:REAL or M10.2', term('typed'),
@@ -595,8 +606,8 @@ export const Values = {
         split(cpu.entries.length === 0 ? h('div', { class: 'pane' }, empty('No values yet', opened(cpu)
           ? 'Add an address or a name above, or pick names from the CPU.' : 'Add an address of a data block, of the markers, of the inputs or of the outputs.',
         button('Browse the names', () => { names.value = true; }, { prependIcon: icons.tree })))
-          : [h(ValueTable, { cpu: cpu, selected: one, now: now.value, actions: true, onSelect: (e) => { selected.value = e; } }), locked(), LiveOptions()],
-        detail, () => { selected.value = null; names.value = false; })]);
+          : [h(ValueTable, { cpu: cpu, selected: one, now: now.value, actions: true, onSelect: (e) => { names.value = false; select_(e); } }), locked(), LiveOptions()],
+        detail, () => { select_(null); names.value = false; })]);
     };
   }
 };

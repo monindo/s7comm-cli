@@ -32,6 +32,11 @@ abstract class BaseCommand implements Callable<Integer> {
         return console;
     }
 
+    /** Writes its result as another command does. */
+    final void like(BaseCommand other) {
+        output = other.output;
+    }
+
     final boolean json() {
         return output == null ? !console.terminal() : output == Format.JSON;
     }

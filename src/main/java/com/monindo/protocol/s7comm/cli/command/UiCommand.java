@@ -8,9 +8,12 @@ import com.monindo.protocol.s7comm.cli.ExitCode;
 import com.monindo.protocol.s7comm.cli.Main;
 import com.monindo.protocol.s7comm.cli.RootCommand;
 import com.monindo.protocol.s7comm.cli.StopSignal;
+import com.monindo.protocol.s7comm.cli.config.DefaultSite;
 import com.monindo.protocol.s7comm.cli.config.Dirs;
+import com.monindo.protocol.s7comm.cli.config.SecureFiles;
 import com.monindo.protocol.s7comm.cli.config.SiteProfile;
 import com.monindo.protocol.s7comm.cli.output.Text;
+import com.monindo.protocol.s7comm.cli.ui.OpenSite;
 import com.monindo.protocol.s7comm.cli.ui.UiServer;
 import com.monindo.protocol.s7comm.cli.ui.UiSession;
 import java.io.IOException;
@@ -28,36 +31,47 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.Callable;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 
 /** {@code s7 ui}: a page for the work with CPUs. */
 @Command(name = "ui", description = "Open a page for a browser of this computer: the CPUs, their values and blocks, snapshots, "
-        + "checks, simulated CPUs, and changes with a confirmation. Other computers cannot connect. It runs until Ctrl+C.")
+        + "checks, simulated CPUs, and changes with a confirmation. Other computers cannot connect. It runs until Ctrl+C, or Quit in the page.")
 public final class UiCommand implements Callable<Integer> {
 
     @Option(names = {"-h", "--help"}, usageHelp = true, description = "Show this help.")
     private boolean help;
 
     @Option(names = "--site", paramLabel = "PROFILE", description = "The site profile. Also with S7_SITE in the "
-            + "environment.")
+            + "environment. Default: that of s7 site use. Without one, the page asks for the site.")
     private String site;
 
     @Option(names = "--port", description = "The TCP port of the page, on 127.0.0.1. Default: a free one.",
             defaultValue = "0")
     private int port;
 
+    @Option(names = "--listen", paramLabel = "ADDRESS:PORT", description = "The address and the TCP port of the page, in place of "
+            + "--port. Only an address of this computer: 127.0.0.1, [::1] or localhost.")
+    private String listen;
+
+    @Option(names = "--idle", paramLabel = "DURATION", description = "Also stop when no page is open for this time, 1m or more. It "
+            + "never stops while a task or a simulated CPU runs.")
+    private String idle;
+
+    @Option(names = "--open", description = "Also open the page in the default browser of this computer.")
+    private boolean open;
+
     @Option(names = "--read-only", description = "Refuse every change. Also with S7_READ_ONLY=true in the environment, and "
             + "with readOnly in the site profile.")
     private boolean readOnly;
 
-    @Option(names = "--for", paramLabel = "DURATION", description = "Stop after this time. Default: ${DEFAULT-VALUE}.",
+    @Option(names = {"--for", "--duration"}, paramLabel = "DURATION", description = "Stop after this time. Default: "
+            + "${DEFAULT-VALUE}.",
             defaultValue = "24h")
     private String duration;
 
@@ -115,6 +129,8 @@ public final class UiCommand implements Callable<Integer> {
             + "be repeated. The page runs no other one.")
     private List<Path> configs = new ArrayList<>();
 
+    private static final Pattern LISTEN = Pattern.compile("\\[?(127\\.[0-9.]{5,11}|::1|localhost)]?:([0-9]{1,5})");
+
     private final Console console;
 
     /** Makes the command. */
@@ -158,7 +174,47 @@ public final class UiCommand implements Callable<Integer> {
         }
     }
 
-    private UiSession session(Optional<SiteProfile> profile, Optional<String> lock) {
+    /** Opens the sites, each with the lock of the start and its own one. */
+    private final class Profiles implements OpenSite.Sites {
+
+        @Override
+        public OpenSite open(String name) {
+            Optional<SiteProfile> p = Optional.ofNullable(name).map(n -> SiteProfile.load(Dirs.of(console), n));
+            return p.map(x -> OpenSite.of(x, name, SafetyGate.lock(console, readOnly, p).orElse(null)))
+                    .orElseGet(() -> OpenSite.none(true, SafetyGate.lock(console, readOnly, p).orElse(null)));
+        }
+
+        @Override
+        public List<String> names() {
+            try {
+                return SiteProfile.names(Dirs.of(console));
+            } catch (IOException e) {
+                console.note().accept("ui: the site profiles cannot be listed: " + SecureFiles.reason(e));
+                return List.of();
+            }
+        }
+    }
+
+    /** The site of the start: the option, S7_SITE, then the default site. Without one, HOST needs no site, else the page asks. */
+    private OpenSite first(OpenSite.Sites sites) {
+        Optional<String> name = Optional.ofNullable(site).or(() -> console.env("S7_SITE"));
+        OpenSite first = null;
+        if (name.isPresent()) {
+            first = sites.open(name.get());
+        } else {
+            try {
+                first = DefaultSite.read(Dirs.of(console)).map(sites::open).orElse(null);
+            } catch (CliException e) {
+                console.note().accept("ui: the default site is not open: " + e.getMessage());
+            }
+        }
+        if (first == null) {
+            first = OpenSite.none(host != null, SafetyGate.lock(console, readOnly, Optional.empty()).orElse(null));
+        }
+        return first.with(Optional.ofNullable(timeout), reports, "start");
+    }
+
+    private UiSession session() {
         if (timeout != null) {
             CpuOptions.timeout(timeout);
         }
@@ -166,42 +222,71 @@ public final class UiCommand implements Callable<Integer> {
             readable("--ca", authority);
         }
         configs.forEach(c -> readable("--serve-config", c));
-        Set<String> certified = profile.map(p -> p.cpus().entrySet().stream().filter(e -> e.getValue().plus().certificate()
-                .isPresent()).map(Map.Entry::getKey).collect(Collectors.toSet())).orElse(Set.of());
-        return new UiSession(profile.map(SiteProfile::name).orElse(null), site, certified, lock.orElse(null), RootCommand.version(),
-                console.env(PlusSession.PASSWORD).isPresent(), cpu(), Optional.ofNullable(authority), Optional.ofNullable(timeout),
-                reports, configs, Dirs.of(console).state());
+        OpenSite.Sites sites = new Profiles();
+        return new UiSession(first(sites), sites, RootCommand.version(), console.env(PlusSession.PASSWORD).isPresent(), cpu(),
+                Optional.ofNullable(authority), configs, Dirs.of(console).state());
+    }
+
+    /** The address of the page: always one of this computer, and never a name that a server on the network translates. */
+    private InetSocketAddress address() throws IOException {
+        if (port < 0 || port > 0xFFFF) {
+            throw new CliException(ExitCode.USAGE, "--port must be 0 to 65535");
+        }
+        if (listen == null) {
+            return new InetSocketAddress(InetAddress.getLoopbackAddress(), port);
+        }
+        if (port != 0) {
+            throw new CliException(ExitCode.USAGE, "give --listen or --port, not both");
+        }
+        Matcher m = LISTEN.matcher(listen);
+        if (!m.matches() || Integer.parseInt(m.group(2)) > 0xFFFF) {
+            throw new CliException(ExitCode.USAGE, "--listen needs an address of this computer and a port, for example "
+                    + "127.0.0.1:8080. The page has no protection for a network");
+        }
+        String name = m.group(1);
+        return new InetSocketAddress(name.equals("localhost") ? InetAddress.getLoopbackAddress() : InetAddress.getByName(name),
+                Integer.parseInt(m.group(2)));
+    }
+
+    private void open(UiServer server) {
+        String why = "";
+        try {
+            if (console.browser().test(server.opener())) {
+                return;
+            }
+        } catch (IOException e) {
+            why = " (" + SecureFiles.reason(e) + ")";
+        }
+        console.note().accept("ui: the browser cannot be started" + why + ". Open the address yourself.");
     }
 
     @Override
     public Integer call() throws InterruptedException {
         Duration length = WatchCommand.parse("--for", duration);
-        if (port < 0 || port > 0xFFFF) {
-            throw new CliException(ExitCode.USAGE, "--port must be 0 to 65535");
+        Optional<Duration> quiet = Optional.ofNullable(idle).map(t -> WatchCommand.parse("--idle", t));
+        if (quiet.filter(d -> d.compareTo(Duration.ofMinutes(1)) < 0).isPresent()) {
+            throw new CliException(ExitCode.USAGE, "--idle must be 1m or more");
         }
-        Optional<SiteProfile> profile = CpuOptions.profile(console, site);
-        Optional<String> lock = SafetyGate.lock(console, readOnly, profile);
-        Console sited = site == null ? console : console.with("S7_SITE", site);
-        Console base = auditFile == null ? sited : sited.with("S7_AUDIT_FILE", auditFile.toString());
+        UiSession session = session();
+        Optional<String> lock = Optional.ofNullable(session.site().readOnly());
+        Console base = auditFile == null ? console : console.with("S7_AUDIT_FILE", auditFile.toString());
         UiServer.Runner runner = new UiServer.Runner() {
 
             @Override
             public int run(List<String> args, boolean change, Confirmer confirmer, StopSignal stop, PrintWriter out,
                     PrintWriter err) {
-                return run(args, change, confirmer, stop, out, err, causes -> { });
+                return run(session.site(), args, change, confirmer, stop, out, err, causes -> { });
             }
 
             @Override
-            public int run(List<String> args, boolean change, Confirmer confirmer, StopSignal stop, PrintWriter out,
+            public int run(OpenSite open, List<String> args, boolean change, Confirmer confirmer, StopSignal stop, PrintWriter out,
                     PrintWriter err, Consumer<List<String>> causes) {
-                return Main.run(base.child(out, err, confirmer, Console.Via.UI,
-                        change ? lock : Optional.of("this request only reads")).stoppedBy(stop), out, err,
-                        cause -> causes.accept(Addresses.hints(cause)), args.toArray(String[]::new));
+                return Main.run(base.with("S7_SITE", open.profile()).child(out, err, confirmer, Console.Via.UI,
+                        change ? Optional.ofNullable(open.readOnly()) : Optional.of("this request only reads")).stoppedBy(stop), out,
+                        err, cause -> causes.accept(Addresses.hints(cause)), args.toArray(String[]::new));
             }
         };
-        UiSession session = session(profile, lock);
-        try (UiServer server = UiServer.start(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), runner, session,
-                Clock.systemUTC(), console.note())) {
+        try (UiServer server = UiServer.start(address(), runner, session, Clock.systemUTC(), console.note())) {
             console.data().accept(server.url() + System.lineSeparator());
             console.note().accept("ui: open the address above in a browser of this computer. It holds the key of this "
                     + "session: do not share it. " + (lock.isEmpty() ? "Each change asks for your confirmation in the page."
@@ -210,12 +295,16 @@ public final class UiCommand implements Callable<Integer> {
             Thread hook = new Thread(server::close, "s7-ui-stop");
             Runtime.getRuntime().addShutdownHook(hook);
             try {
-                TimeUnit.MILLISECONDS.sleep(length.toMillis());
+                if (open) {
+                    open(server);
+                }
+                server.await(length, quiet).ifPresent(why -> console.note().accept("ui: stops, because " + why + "."));
             } finally {
                 Runtime.getRuntime().removeShutdownHook(hook);
             }
         } catch (IOException e) {
-            throw new CliException(ExitCode.INTERNAL, "cannot listen on port " + port + ": " + Text.oneLine(e.getMessage()));
+            throw new CliException(ExitCode.INTERNAL, "cannot listen on " + (listen == null ? "port " + port : Text.oneLine(listen))
+                    + ": " + Text.oneLine(e.getMessage()));
         }
         return ExitCode.SUCCESS.code();
     }

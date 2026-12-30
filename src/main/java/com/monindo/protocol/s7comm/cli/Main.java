@@ -16,7 +16,7 @@ import com.monindo.protocol.s7comm.cli.command.ProbeWriteCommand;
 import com.monindo.protocol.s7comm.cli.command.ReadCommand;
 import com.monindo.protocol.s7comm.cli.command.ServeCommand;
 import com.monindo.protocol.s7comm.cli.command.SimCommand;
-import com.monindo.protocol.s7comm.cli.command.SiteCommand;
+import com.monindo.protocol.s7comm.cli.command.SiteCommands;
 import com.monindo.protocol.s7comm.cli.command.SkillsCommands;
 import com.monindo.protocol.s7comm.cli.command.SlotsCommand;
 import com.monindo.protocol.s7comm.cli.command.SnapshotCommand;
@@ -28,6 +28,7 @@ import com.monindo.protocol.s7comm.cli.command.VersionCommand;
 import com.monindo.protocol.s7comm.cli.command.WatchCommand;
 import com.monindo.protocol.s7comm.cli.command.WriteCommand;
 import com.monindo.protocol.s7comm.cli.output.Text;
+import com.monindo.protocol.s7comm.cli.ui.Browser;
 import java.io.OutputStreamWriter;
 import java.io.PrintStream;
 import java.io.PrintWriter;
@@ -52,7 +53,7 @@ public final class Main {
             String answer = terminal == null ? null : terminal.readLine("%s [y/N] ", question);
             return answer == null ? Optional.empty()
                     : Optional.of(answer.strip().toLowerCase(Locale.ROOT).matches("y|yes"));
-        }, () -> System.in, System.getenv()), out, err, args);
+        }, () -> System.in, System.getenv()).withBrowser(Browser::open), out, err, args);
         out.flush();
         err.flush();
         System.exit(code);
@@ -89,13 +90,14 @@ public final class Main {
             new SlotsCommand(console), new InfoCommand(console), new ReadCommand(console),
             new WriteCommand(console), new WatchCommand(console), new ClockCommand(console), new BlocksCommand(console),
             new UploadCommand(console), new CpuCommand(console), new SnapshotCommand(console),
-            new DiffCommand(console), new UndoCommand(console), new AuditCommand(console), new SiteCommand(console),
+            new DiffCommand(console), new UndoCommand(console), new AuditCommand(console),
             new SurveyCommand(console), new CheckoutCommand(console), new SimCommand(console), new ServeCommand(console),
             new UiCommand(console), new McpCommand(console), new DoctorCommand(console), new DescribeCommand(console),
             new VersionCommand(console)}) {
             root.addSubcommand(c);
         }
         root.addSubcommand(PlusCommands.create(console));
+        root.addSubcommand(SiteCommands.create(console));
         root.addSubcommand(SkillsCommands.create(console));
         root.addSubcommand("completion", new CommandLine(new picocli.AutoComplete.GenerateCompletion()));
         root.setExpandAtFiles(false); // An argument never names a file of arguments.

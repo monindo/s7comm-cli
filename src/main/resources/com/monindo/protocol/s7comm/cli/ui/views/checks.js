@@ -20,8 +20,8 @@ function of(cpu) {
   return kept.get(raw);
 }
 
-const OUTCOMES = { pass: ['ok', 'Passed'], variant: ['ok', 'Variant'], fail: ['error', 'Failed'], 'no-answer': ['error', 'No answer'],
-  'not-applicable': ['quiet', 'Not applicable'] };
+const OUTCOMES = { pass: ['ok', 'passed'], variant: ['ok', 'variant'], fail: ['error', 'failed'], 'no-answer': ['error', 'no answer'],
+  'not-applicable': ['quiet', 'not applicable'] };
 const outcome = (o) => state(...(OUTCOMES[o] || ['quiet', o]));
 
 const way = (x) => (x.protocol === 's7comm' ? 'By address' : x.protocol === 's7comm-plus' ? 'By name' : x.protocol);
@@ -38,7 +38,7 @@ function sentence(r) {
 const Report = (r) => (r ? [
   h('p', { class: 'my-3' }, sentence(r)),
   r.notRestored && r.notRestored.length ? problem('Not restored: ' + r.notRestored.map((n) => n.target + ', value before ' + plain(n.before) + ': ' + n.reason).join('; '),
-    null, 'Read each of these values, and write the value before back if the CPU still holds the test value. Undo, in the tab Changes, does it.') : null,
+    null, 'Read each of these values, and write the value before back if the CPU still holds the test value. Undo, in Changes, does it.') : null,
   (r.alarms || []).map((a) => problem(a, null, 'Keep the machine safe, and look at the state of the CPU in the tab Overview.')),
   r.targets && r.targets.length ? h('div', { class: 'mb-4' }, table(['What', 'Value before ', 'Value after '], r.targets.map((t) => [h('span', { class: 'mono' }, device(t.target)),
     device(plain(t.before)), device(plain(t.after))]))) : null,

@@ -1,16 +1,17 @@
-// The site: the CPUs that the person named, the check-up of this computer, and the site profiles. The page never looks for a CPU.
+// The site: the CPUs that the person named, and the report of all of them. The page never looks for a CPU.
 
-import { after, button, c, commandLine, device, empty, facts, hint, icon, pane, plain, press, primary, problem, progress, select, state, table, tabs,
-  task, tick, view } from '../kit.js';
-import { advice } from '../help.js';
-import { connect, health, readFacts, where, works } from '../link.js';
+import { after, button, c, commandLine, device, empty, hint, icon, mark, pane, plain, press, primary, problem, progress, state, table, tabs, task, tick,
+  view } from '../kit.js';
+import { saveText } from '../api.js';
+import { chips, connect, readFacts, where, works } from '../link.js';
 import { icons } from '../icons.js';
-import { facts as known, keep, open, store, tab } from '../store.js';
+import { LastCpus, loose, saveSite } from '../sites.js';
+import { TABS, facts as known, go, keep, open, store, tab } from '../store.js';
 import { demo } from './simulate.js';
 
 const { h, reactive } = Vue;
 
-const all = reactive({ survey: task(), doctor: task(), sites: task(), site: task(), profile: null, demo: false, writes: false });
+const all = reactive({ survey: task(), snapshots: false, demo: false, writes: false });
 
 const own = (cpu) => Object.keys(cpu.link).length > 0;
 const failed = (text) => ({ state: 'failed', facts: null, error: text, hints: [], code: /no answer|timed out|timeout/i.test(text) ? 3 : 4 });
@@ -49,22 +50,22 @@ const Start = () => h('div', { class: 'columns three' }, [
   pane('Try it without a CPU', 'Starts a simulated CPU on this computer, with a few values. Only this computer reaches it.', [
     tick('Let it accept writes, to try a change', all, 'writes', { term: 'allowWrites' }),
     h('div', { class: 'row mt-2' }, button('Start a simulated CPU', tryIt, { prependIcon: icons.run, loading: all.demo }))]),
-  pane('Use a site profile', 'A profile gives names to your CPUs, addresses and variables. Start the program with its name.', [
-    commandLine('s7 ui --site NAME'), h('div', { class: 'row mt-2' }, button('See the profiles', () => tab('profile'), { prependIcon: icons.file }))])]);
+  pane('Use a site', 'A site names your CPUs, addresses and variables. The page finds them again at the next start.', [
+    h('div', { class: 'row' }, [button('Add a site', saveSite, { prependIcon: icons.add }), button('See the sites', () => go('settings', 'profiles'), { prependIcon: icons.file })])])]);
 
 const Cpus = () => {
   if (store.loading) {
     return progress('Reading the site profile…');
   }
   if (!store.cpus.length) {
-    return [h('div', { class: 'pane' }, empty('No CPU yet', 'The page reaches only the CPUs that you name. Choose how to start.')), Start()];
+    return [h('div', { class: 'pane' }, empty('No CPU yet', 'The page reaches only the CPUs that you name. Choose how to start.')), Start(), LastCpus()];
   }
   const s = all.survey;
   const unread = store.cpus.every((x) => x.classic.state === 'none' && x.plus.state === 'none');
   return [
     s.error && !s.result ? problem(s, () => survey(false)) : null,
     unread && !s.busy ? hint('Nothing was read yet. Read all asks each CPU for its identity and its state.', { class: 'hint mb-2' }) : null,
-    c('VTable', { class: 'pane flush', hover: true }, () => [
+    c('VTable', { class: 'pane flush', hover: true, 'data-list': '' }, () => [
       h('thead', {}, h('tr', {}, ['Name', 'Address', 'Product', 'Firmware', 'State', 'Answers', ''].map((t) => h('th', { scope: 'col' },
         t || h('span', { class: 'sr' }, 'Open'))))),
       h('tbody', {}, store.cpus.map((cpu, i) => {
@@ -74,67 +75,53 @@ const Cpus = () => {
           h('td', { class: 'quiet' }, where(cpu)),
           h('td', {}, device(f.orderNumber || f.moduleName || '')),
           h('td', {}, device(f.firmware || '')),
-          h('td', {}, state(...health(cpu))),
+          h('td', {}, h('span', { class: 'chips' }, chips(cpu))),
           h('td', { class: 'quiet' }, ways(cpu)),
           h('td', { class: 'text-right' }, cpu.added ? c('VBtn', { icon: icons.remove, size: 'small', variant: 'text',
             'aria-label': 'Remove ' + cpu.name + ' from the page', title: 'Remove from the page',
             onClick: (e) => { e.stopPropagation(); store.cpus.splice(i, 1); keep(); if (store.route.cpu === cpu) { store.route.cpu = null; } } }) : icon('right'))]);
       }))]),
-    s.files.length ? hint('One snapshot for each CPU, with the values that the profile names.', { class: 'hint mt-3' }) : null,
-    after(s)];
+    commandLine(s.command)];
 };
 
-const Checkup = () => {
-  const d = all.doctor;
-  const checks = d.result ? d.result.checks.filter((x) => x.check !== 'changes') : [];
-  const good = checks.filter((x) => x.ok).length;
-  return pane('Check-up of this computer', 'Checks the program, its directories, the site profile and the way to each CPU of the profile. Reads only.', [
-    h('div', { class: 'row' }, primary('Run', () => d.go('doctor', {}), { prependIcon: icons.run, loading: d.busy })),
-    d.busy ? progress('Opening one connection to each CPU…') : null,
-    d.error && !d.result ? problem(d) : null,
-    d.result ? [h('p', { class: 'my-3' }, state(good === checks.length ? 'ok' : 'warning', good + ' of ' + checks.length + ' checks passed.')),
-      table(['Check', 'Result', 'Detail'], checks.map((x) => [device(x.check), state(x.ok ? 'ok' : 'error', x.ok ? 'Passed' : 'Failed'),
-        h('div', {}, [h('span', { class: 'wrap device' }, x.detail), x.ok ? null : advice({ hints: x.hints, error: x.detail, code: x.class === 'TIMEOUT' ? 3 : 4 }, 'site/checkup')
-          .map((a, i) => h('p', { key: i, class: 'hint' }, a))])]))] : null,
-    after(d)]);
-};
+const cell = (v) => '"' + plain(v).replace(/"/g, '""').replace(/^([=+@\t]|-(?![0-9.]))/, "'$1") + '"';
 
-const Profile = () => {
-  const s = all.sites;
-  const one = all.site;
-  if (!s.job && !s.busy) {
-    s.go('site', { list: true });
-  }
-  return [
-    pane('Site profiles', 'A profile names CPUs, addresses and variables. The page works with the profile of its start: ' + (store.info.site || 'none') + '.', [
-      s.error ? problem(s) : null,
-      s.result ? [facts([['Directory of the profiles', h('span', { class: 'mono wrap' }, s.result.directory)]]),
-        s.result.sites.length ? h('div', { class: 'row mt-3' }, select('Check a profile', all, 'profile', s.result.sites, { class: 'field',
-          'onUpdate:modelValue': (v) => { all.profile = v; one.go('site', { profile: v }); } }))
-          : hint('No profile yet. Make a JSON file in this directory.', { class: 'hint mt-2' })] : progress('Reading the list…'),
-      one.error && !one.result ? problem(one) : null,
-      one.result ? [h('p', { class: 'my-3' }, state('ok', 'The profile is valid: ' + one.result.cpus.length + (one.result.cpus.length === 1 ? ' CPU' : ' CPUs')
-        + (one.result.readOnly ? ', and it refuses every change.' : '.'))),
-      table(['CPU', 'Address', 'Names'], one.result.cpus.map((x) => [device(x.name), device(x.host),
-        x.addresses.length + ' by address, ' + x.variables.length + ' by name'])),
-      one.result.agentWrites.length ? h('p', { class: 'mt-3' }, 'An AI agent may write: ' + one.result.agentWrites.map(plain).join(', ')) : null] : null,
-      after(one.job ? one : s)]),
-    pane('Work with another profile', 'The page keeps the profile of its start. Stop the program, and start it with the name of the other profile.',
-      commandLine('s7 ui --site NAME'))];
+/** The report as a file for a spreadsheet. */
+function saveReport() {
+  const heads = ['Name', 'Address', 'Product', 'Firmware', 'Serial number', 'State', 'Protection level', 'Answers', 'Problem'];
+  const rows = store.cpus.map((cpu) => { const f = known(cpu) || {}; return [cpu.name, cpu.host, f.orderNumber || f.moduleName, f.firmware, f.serialNumber, f.state, f.protectionLevel,
+    ways(cpu), known(cpu) ? '' : cpu.classic.error || cpu.plus.error]; });
+  saveText([heads, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n', 'site-report.csv', 'text/csv');
+}
+
+const Report = () => {
+  const s = all.survey;
+  const read = store.cpus.some((x) => x.classic.state !== 'none' || x.plus.state !== 'none');
+  return pane('Site report', 'What each CPU of the site is, and whether it answers. It reaches only the CPUs that you named. Reads only.', [
+    store.cpus.length ? null : hint('No CPU yet: add one in the tab CPUs.'),
+    tick('Also save the values that the site profile names, one snapshot for each CPU', all, 'snapshots', { term: 'snapshot' }),
+    h('div', { class: 'row mt-2' }, [primary('Make the site report', () => survey(all.snapshots), { prependIcon: icons.run, loading: s.busy, disabled: !store.cpus.length }),
+      read && !s.busy ? button('Save the report', saveReport, { prependIcon: icons.download }) : null]),
+    s.busy ? progress('Reading each CPU…') : null,
+    s.error && !s.result ? problem(s) : null,
+    read ? h('div', { class: 'mt-3' }, table(['Name', 'Product', 'Firmware', 'Serial number', 'State', 'Protection ', 'Answers'], store.cpus.map((cpu) => {
+      const f = known(cpu) || {};
+      return [device(cpu.name), device(f.orderNumber || f.moduleName || ''), device(f.firmware || ''), device(f.serialNumber || ''), h('span', { class: 'chips' }, chips(cpu)),
+        plain(f.protectionLevel), known(cpu) ? ways(cpu) : h('span', { class: 'wrap device quiet' }, cpu.classic.error || cpu.plus.error || '')];
+    }))) : null,
+    after(s)], mark(s, 'survey'));
 };
 
 export const Site = {
   setup: () => () => {
-    const at = ['cpus', 'checkup', 'profile'].includes(store.route.tab) ? store.route.tab : 'cpus';
+    const at = store.route.tab;
     const s = all.survey;
-    const named = store.cpus.some((x) => !x.added);
-    return view(store.info.site ? ['Site ', device(store.info.site)] : 'Site', 'The CPUs that you named, and whether this computer reaches them. Reads only.', at === 'cpus' && store.cpus.length ? [
-      named ? c('VMenu', { location: 'bottom end' }, { activator: ({ props }) => c('VBtn', { ...props, variant: 'text', icon: icons.more, size: 'small',
-        'aria-label': 'More ways to read all' }), default: () => c('VList', { density: 'compact', class: 'menu' }, () => c('VListItem', { prependIcon: icons.camera,
-        title: 'Read all and save the values', onClick: () => survey(true) })) }) : null,
+    return view(store.info.site ? ['Site ', device(store.info.site)] : 'Site', store.info.description ? device(store.info.description) : 'The CPUs that you named, and whether this computer reaches them. Reads only.', at === 'cpus' && store.cpus.length ? [
+      !store.info.site && loose().length ? button('Save as a site…', saveSite, { prependIcon: icons.site }) : null,
       button('Read all', () => survey(false), { prependIcon: icons.refresh, loading: s.busy }),
       primary('Add a CPU', () => connect(null), { prependIcon: icons.add })] : null, [
-      tabs(at, [['cpus', 'CPUs', store.cpus.length], ['checkup', 'Check-up'], ['profile', 'Site profiles']], tab),
-      h('div', { role: 'tabpanel', key: at }, at === 'cpus' ? Cpus() : at === 'checkup' ? Checkup() : Profile())]);
+      store.route.lost ? h('p', { class: 'mb-3', role: 'status' }, state('warning', ['This site does not have the CPU ', device(store.route.lost), '.'])) : null,
+      tabs(at, TABS.site.map(([id, text]) => [id, text, id === 'cpus' ? store.cpus.length : 0]), tab),
+      h('div', { role: 'tabpanel', key: at }, at === 'cpus' ? Cpus() : Report())]);
   }
 };

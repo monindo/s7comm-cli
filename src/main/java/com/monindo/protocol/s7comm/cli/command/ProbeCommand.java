@@ -73,7 +73,7 @@ public final class ProbeCommand extends BaseCommand {
         Target plus = session.target(target);
         // A wrong setting of S7comm-plus stops the command before the first request, and before there is a file.
         plus.plus().builder(console(), plus.host(), plus.port(), plus.timeout(), false);
-        try (ProbeRun run = new ProbeRun(console(), "probe", target.host() + ":" + target.port(), options.reports());
+        try (ProbeRun run = new ProbeRun(console(), "probe", target.host() + ":" + target.port(), options.reports(target.site()));
                 Stop stop = new Stop(console(), Duration.ofSeconds(10), "stopping: the report comes");
                 ProbeLink link = new ProbeLink(console(), run, target)) {
             run.setting("subscribe", !noSubscribe);

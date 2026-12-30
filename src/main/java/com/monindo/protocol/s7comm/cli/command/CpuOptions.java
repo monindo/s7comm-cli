@@ -6,7 +6,9 @@ import com.monindo.protocol.s7comm.cli.CliException;
 import com.monindo.protocol.s7comm.cli.Console;
 import com.monindo.protocol.s7comm.cli.ExitCode;
 import com.monindo.protocol.s7comm.cli.ValueText;
+import com.monindo.protocol.s7comm.cli.config.DefaultSite;
 import com.monindo.protocol.s7comm.cli.config.Dirs;
+import com.monindo.protocol.s7comm.cli.config.Limits;
 import com.monindo.protocol.s7comm.cli.config.SiteProfile;
 import java.time.Duration;
 import java.util.Map;
@@ -17,7 +19,7 @@ import picocli.CommandLine.Option;
 final class CpuOptions {
 
     @Option(names = "--site", paramLabel = "PROFILE", description = "The site profile: its name, or the path of a JSON "
-            + "file. It gives names to CPUs and addresses. Also with S7_SITE in the environment.")
+            + "file. It gives names to CPUs and addresses. Also with S7_SITE in the environment. Default: that of s7 site use.")
     private String site;
 
     @Option(names = "--port", description = "The TCP port. Default: 102.")
@@ -45,10 +47,33 @@ final class CpuOptions {
             + "answers against the protocol. You can send it to the project.")
     private boolean reports;
 
-    /** The site profile of a run, if there is one. */
+    /** The site profile of a run, if there is one: the option, {@code S7_SITE}, then the default site of a person. */
     static Optional<SiteProfile> profile(Console console, String option) {
-        return Optional.ofNullable(option).or(() -> console.env("S7_SITE"))
-                .map(s -> SiteProfile.load(Dirs.of(console), s));
+        Optional<SiteProfile> given = given(console, option);
+        // An agent and the page never take the default site by themselves: their server says which site they have.
+        if (given.isPresent() || console.via() != Console.Via.CLI) {
+            return given;
+        }
+        Dirs dirs = Dirs.of(console);
+        return DefaultSite.read(dirs).map(s -> {
+            try {
+                return SiteProfile.load(dirs, s);
+            } catch (CliException e) {
+                throw new CliException(ExitCode.USAGE, "the default site: " + e.getMessage()
+                        + ". 's7 site use --none' removes the default site");
+            }
+        });
+    }
+
+    /** The site profile of the option or of {@code S7_SITE}. The default site does not count. */
+    static Optional<SiteProfile> given(Console console, String option) {
+        return Optional.ofNullable(option).or(() -> console.env("S7_SITE")).map(s -> SiteProfile.load(Dirs.of(console), s));
+    }
+
+    /** The time to wait for an answer: the option, the CPU of the profile, the profile, then the default of the command. */
+    static Duration timeout(String option, Optional<SiteProfile.Cpu> cpu, Optional<SiteProfile> profile, String otherwise) {
+        return timeout(Optional.ofNullable(option).or(() -> cpu.flatMap(SiteProfile.Cpu::timeout))
+                .or(() -> profile.flatMap(p -> p.settings().timeout())).orElse(otherwise));
     }
 
     /** The site profile of these options, if there is one. */
@@ -91,7 +116,7 @@ final class CpuOptions {
             remote = Tsap.parse(two[1]);
         }
         return new Target(host, cpu.map(SiteProfile.Cpu::host).orElse(host), p, r, t, local, remote,
-                timeout(pick(timeout, cpu.flatMap(SiteProfile.Cpu::timeout), "3s")), reports,
+                timeout(timeout, cpu, profile, "3s"), reports(profile),
                 cpu.map(SiteProfile.Cpu::addresses).orElse(Map.of()), profile, null);
     }
 
@@ -103,8 +128,8 @@ final class CpuOptions {
     }
 
     /** Whether the user wants the anomaly reports on the standard error too. */
-    boolean reports() {
-        return reports;
+    boolean reports(Optional<SiteProfile> profile) {
+        return reports || profile.filter(p -> p.settings().anomalyReports()).isPresent();
     }
 
     private static <T> T pick(T option, Optional<T> profile, T otherwise) {
@@ -118,7 +143,7 @@ final class CpuOptions {
         } catch (NumberFormatException e) {
             throw new CliException(ExitCode.USAGE, "the timeout has a unit: 500ms, 5s");
         }
-        if (d.toMillis() < 50 || d.toMinutes() > 1) {
+        if (d.compareTo(Limits.TIMEOUT_MIN) < 0 || d.compareTo(Limits.TIMEOUT_MAX) > 0) {
             throw new CliException(ExitCode.USAGE, "the timeout must be 50ms to 1m");
         }
         return d;

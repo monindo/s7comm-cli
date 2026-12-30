@@ -20,11 +20,18 @@ const CAUSES = {
 
 /** What a view adds when the program gives no cause. */
 const BY_VIEW = {
-  'cpu/values': 'An S7-1200 or S7-1500 can refuse a read by address. Read the value by name.',
-  'cpu/program': 'Some CPUs do not list their blocks by address. The names of an S7-1200 or S7-1500 are in the tab Values.',
+  'device/values': 'An S7-1200 or S7-1500 can refuse a read by address. Read the value by name.',
+  'device/program': 'Some CPUs do not list their blocks by address. The names of an S7-1200 or S7-1500 are in the tab Values.',
   simulate: 'Another program can use the port. Choose another port, or 0 for a free one.',
   'settings/agent': 'Check that the directory of the agent can be written.'
 };
+
+/** What the person sees, for each failure that the help names. */
+const SEEN = { 2: 'What you entered is not valid', 3: 'No answer', 4: 'The CPU refuses', 5: 'Refused, and nothing was sent', PUT_GET_OFF: 'The CPU refuses each read by address',
+  OPTIMIZED_BLOCK: 'One data block is refused', BLOCK_MISSING: 'The block does not exist', OFFSET_PAST_END: 'The address does not exist', WRITE_PROTECTED: 'The write is refused',
+  WRONG_RACK_OR_SLOT: 'The CPU closes the connection', NO_FREE_CONNECTION: 'The CPU takes no more connections', PROTECTION_LEVEL: 'The CPU asks for a higher right',
+  PASSWORD_MISSING: 'The CPU asks for a password', CERTIFICATE_NOT_TRUSTED: 'The certificate is not trusted', PROGRAM_CHANGED: 'The program of the CPU is another one' };
+export const seen = (f) => SEEN[(f.hints || [])[0]] || SEEN[f.code] || 'It fails';
 
 /**
  * What to do after a failure: the likely causes of the program first, then the usual ones of the kind of failure.
@@ -37,7 +44,7 @@ export function advice(failure, view) {
     return known;
   }
   const text = String(f.error || '');
-  if (/later|already|at one time/.test(text) && /wait|operations|follow/.test(text)) {
+  if (/later|already|at one time/.test(text) && /wait|tasks|follow/.test(text)) {
     return ['The page does several things at once already. Wait for one to end, or stop one in Activity.'];
   }
   if (f.code === 5 || /read-only|only reads/.test(text)) {
@@ -50,27 +57,30 @@ export function advice(failure, view) {
     return ['Check what you entered. The message names the part that is wrong.'];
   }
   if (f.code === 4) {
-    return [BY_VIEW[view] || 'The CPU answered, and refused. Check its protection settings, and the settings in Connection.'];
+    return [BY_VIEW[view] || BY_VIEW[String(view).split('/')[0]] || 'The CPU answered, and refused. Check its protection settings, and the settings in Connection.'];
   }
   return BY_VIEW[view] ? [BY_VIEW[view]] : [];
 }
 
-/** Terms: one explanation for each, wherever the term stands. */
+/** Terms: one explanation for each, wherever the term stands: a title, a text, and an example when one helps. */
 export const TERMS = {
-  host: ['Address', 'The IP address or the host name of the CPU. The page reaches only the CPUs that you name: it never searches a network.'],
-  port: ['Port', 'The TCP port of the CPU. A real CPU listens on 102. A simulated CPU of this computer often has another one.'],
-  rack: ['Rack', 'The rack that holds the CPU. It is 0 for nearly every installation.'],
-  slot: ['Slot', 'The place of the CPU in its rack: 1 for most S7-1200 and S7-1500, 2 for an S7-300. Find the slot tries them for you.'],
+  site: ['Site', 'The CPUs of one place, for example of one customer, with their names and settings. It is one file of this computer, a site profile.', 'plant-3'],
+  defaultSite: ['The site of each start', 'The page and the command line open this site without a question. An AI agent never takes it: its own configuration names its site.'],
+  siteLock: ['Lock of the site', 'The profile then refuses every change of its CPUs, from the page, the command line and an agent. The page cannot take the lock away: a person changes the file.'],
+  host: ['Address', 'The IP address or the host name of the CPU. The page reaches only the CPUs that you name: it never searches a network.', '192.0.2.10'],
+  port: ['Port', 'The TCP port of the CPU. A real CPU listens on 102. A simulated CPU of this computer often has another one.', '102'],
+  rack: ['Rack', 'The rack that holds the CPU. It is 0 for nearly every installation.', '0'],
+  slot: ['Slot', 'The place of the CPU in its rack: 1 for most S7-1200 and S7-1500, 2 for an S7-300. Find the slot tries them for you.', '2'],
   type: ['Kind of connection', 'How the page presents itself to the CPU: as a programming device (pg), an operator panel (op) or a basic '
-    + 'connection. A CPU can keep some connections for each kind. Try another kind when the CPU has none free.'],
+    + 'connection. A CPU can keep some connections for each kind. Try another kind when the CPU has none free.', 'pg'],
   tsaps: ['TSAPs', 'Two numbers that name both ends of the connection, for example 03.00,02.00. An S7-200 or a LOGO! needs its own. '
-    + 'They replace the rack, the slot and the kind of connection.'],
+    + 'They replace the rack, the slot and the kind of connection.', '03.00,02.00'],
   timeout: ['Time to wait', 'How long the page waits for an answer: 3 s by address and 5 s by name, from 50 ms to 1 minute. '
-    + 'Raise it for a slow link.'],
+    + 'Raise it for a slow link.', '500ms'],
   byAddress: ['By address', 'The classic way, S7comm: a value is a place in the memory, such as DB1.DBD4:REAL. Every S7 CPU family has it. '
-    + 'An S7-1200 or S7-1500 permits it only with PUT/GET communication, and never for a data block with optimized access.'],
+    + 'An S7-1200 or S7-1500 permits it only with PUT/GET communication, and never for a data block with optimized access.', 'DB1.DBD4:REAL'],
   byName: ['By name', 'The way of an S7-1200 or S7-1500, S7comm-plus: a value is a name of the project, such as Tank.level. '
-    + 'It reads data blocks with optimized access too. It uses TLS, so the page needs the certificate of the CPU.'],
+    + 'It reads data blocks with optimized access too. It uses TLS, so the page needs the certificate of the CPU.', 'Tank.level'],
   certificate: ['Certificate', 'It proves that you talk to the same CPU as before. Compare its SHA-256 with the one in the project of the CPU '
     + 'before you trust it. The page keeps your answer until the program ends, and stores it nowhere.'],
   authority: ['Certificate authority', 'The authority of the project signs the certificate of each CPU. With it, the page trusts each of '
@@ -94,9 +104,9 @@ export const TERMS = {
   cold: ['Cold restart', 'Starts the program again with its first data. It deletes the retentive data for good: nothing puts it back.'],
   typed: ['Address with its type', 'DB1.DBD4:REAL is the data block 1, the double word at the octet 4, read as a REAL. '
     + 'Other forms: DB1.DBX0.0 for a bit, DB1.DBW0:INT, DB1.DBB10:STRING[20], M10.2 and MW10:INT for markers, I0.0 and Q0.0 for inputs '
-    + 'and outputs. A name of the site profile works too.'],
+    + 'and outputs. A name of the site profile works too.', 'DB1.DBB10:STRING[20]'],
   live: ['Live', 'The page reads the listed values again and again, and shows each change. It stops by itself after the longest time.'],
-  interval: ['Interval', 'The time between two reads, for example 500ms or 2s. A short interval loads the CPU and the network.'],
+  interval: ['Interval', 'The time between two reads, for example 500ms or 2s. A short interval loads the CPU and the network.', '2s'],
   subscribe: ['Changes from the CPU', 'The CPU sends each change itself, so the page does not read again and again. Only some CPUs can do '
     + 'it, for example an S7-400, and only for data blocks.'],
   uncheckedProgram: ['Without the check of the program', 'By name, the CPU can check that a variable is still the same one after a change '
@@ -106,7 +116,7 @@ export const TERMS = {
     + 'not of one instant.'],
   dataBlocks: ['Data blocks in full', 'Reads each data block from its first to its last octet, also what has no name. '
     + 'The CPU must be able to list its blocks.'],
-  session: ['Session', 'One run of a command, or one operation of this page. A way back takes all the writes of one session.'],
+  session: ['Session', 'One run of a command, or one task of this page. A way back takes all the writes of one session.'],
   splitWrites: ['Values of several messages', 'A long value does not fit in one message. If the connection breaks between two of them, '
     + 'the CPU holds a part of the value.'],
   classicPassword: ['Password by address', 'S7comm does not protect the password: everybody on the network can read it. '
@@ -114,10 +124,10 @@ export const TERMS = {
   blockType: ['Kinds of blocks', 'OB: organization block, the entry of the program. FC and FB: functions and function blocks. '
     + 'DB: data block. SFC and SFB: functions of the system. SDB: data of the system.'],
   bind: ['Address of this computer', '127.0.0.1 lets only programs of this computer connect. Another address opens the simulated CPU '
-    + 'to the network: keep it on a network that only trusted devices can reach.'],
+    + 'to the network: keep it on a network that only trusted devices can reach.', '127.0.0.1'],
   allowWrites: ['Writes of clients', 'A simulated CPU refuses every write, until you permit them. S7comm does not tell who sent a write.'],
   metrics: ['Metrics', 'Figures of the server for a monitoring system, over HTTP. They have the names of your values, no authentication '
-    + 'and no encryption: name who may read them.'],
+    + 'and no encryption: name who may read them.', '127.0.0.1:9464'],
   watchConfig: ['Load again', 'The server takes the file again when it changes.'],
   scope: ['For', 'This project: the directory where the program started. This user: your home directory, for all your projects.'],
   force: ['Replace', 'The page keeps a file of a skill that you changed. With this choice, it replaces the file.']
@@ -138,34 +148,60 @@ export const TOPICS = {
       'Its product, firmware and state appear after the first read. A row without them was not read yet.'],
     can: [['Read all', READS, 'One read of the identity and the state of each CPU.'],
       ['Read all and save the values', READS, 'Also saves one snapshot of the named values of each CPU.'],
-      ['Add a CPU', PAGE, 'It stays for this tab of the browser. A site profile keeps CPUs for good.'],
+      ['Add a CPU', PAGE, 'It stays for this tab of the browser. Save as a site, or Add to the site, keeps it for good.'],
       ['Start a simulated CPU', PAGE, 'Without a CPU yet: a simulated one on this computer, to try the page. It refuses writes unless you tick the box.'],
       ['Open a CPU', READS, 'Press its row, or Enter on it.']],
     know: ['The page never searches a network. Trying each address of a network can disturb an installation.',
       'An S7-1200 or S7-1500 can refuse its identity by address. With its certificate in the site profile, the page reads it by name.',
-      'A site profile gives names to CPUs, addresses and variables. Start the program with the name of the profile to use it.'],
+      'A site names CPUs, addresses and variables. The button of the site, in the bar, changes the site.'],
     fails: [{ code: 3 }, { hints: ['WRONG_RACK_OR_SLOT'] }]
   },
-  'site/checkup': {
-    title: 'Check-up of this computer',
+  'site/choose': {
+    title: 'Choose a site',
+    see: ['The sites of this computer, the last one first. The page connects to nothing before you choose.'],
+    can: [['Open a site', PAGE, 'The page then works with the CPUs, the names and the settings of its profile.'],
+      ['Work without a site', PAGE, 'You name each CPU yourself. Save as a site keeps them later.'],
+      ['Add a site', PAGE, 'Makes a profile, a file of this computer. It shows what it writes, and asks.'],
+      ['Open this site at each start', PAGE, 'The page and the command line then take this site without a question.']],
+    know: ['A computer on the network of one customer never sends a request for the CPUs of another one.', 'The list is in one private file. Settings, This session, can empty it.'],
+    fails: [{ code: 2 }]
+  },
+  'site/report': {
+    title: 'Site report',
+    see: ['One line for each CPU: what it is, its state, its protection, and which way it answers.'],
+    can: [['Make the site report', READS, 'Reads the identity and the state of each CPU. It reaches only the CPUs that you named.'],
+      ['Also save the values', READS, 'Adds one snapshot of the named values of each CPU.'],
+      ['Save the report', PAGE, 'A file for a spreadsheet. It has the addresses of the CPUs: know who reads it.']],
+    know: ['A CPU with its own connection settings is read alone, and is in the report too.', 'A CPU that does not answer stays in the report, with its reason.'],
+    fails: [{ code: 3 }, { hints: ['WRONG_RACK_OR_SLOT'] }]
+  },
+  'checks/setup': {
+    title: 'Check the setup',
     see: ['Whether this computer is ready: Java, the directories of the program, the site profile, and the way to each CPU.',
       'A CPU has one line by address, and one by name when the profile has its certificate.'],
-    can: [['Run', READS, 'It opens one connection to each CPU of the profile, and reads nothing else.']],
+    can: [['Check the setup', READS, 'It opens one connection to each CPU of the profile, and reads nothing else.']],
     know: ['An S7-1200 or S7-1500 can fail by address and pass by name: this is usual.',
       'A change needs the audit trail. The check tells when its directory cannot be written.'],
     fails: [{ hints: ['WRONG_RACK_OR_SLOT'] }, { hints: ['NO_FREE_CONNECTION'] }, { code: 3 }]
   },
-  'site/profile': {
-    title: 'Site profiles',
-    see: ['The profiles of this computer, and what one of them names: CPUs, addresses and variables.',
-      'The page works with the profile of its start. It cannot change it.'],
-    can: [['Check a profile', PAGE, 'Reads the file, and tells what is wrong in it.']],
-    know: ['A profile is one JSON file in the directory that this tab shows.',
-      'A profile can refuse every change, and it lists what an AI agent may write.',
-      'To use another profile, stop the program, and start it with the name of that profile.'],
+  'settings/session': {
+    title: 'This session',
+    see: ['Each setting that the page works with, and where it comes from: the start, the site profile, or this session.', 'What the next start opens, and what the page keeps until then.'],
+    can: [['Use it now', PAGE, 'Changes the setting until the program ends.'], ['Save to the site', PAGE, 'Writes the settings to the profile. It shows what it writes, and asks.'],
+      ['Use the profile again', PAGE, 'Forgets the settings of this session.'], ['Forget the last sites and devices', PAGE, 'Empties the list. The profiles and the trail of changes stay.']],
+    know: ['A lock of the start counts for each site of the run. The page never takes a lock away.', 'The file of the page has names of sites and addresses of CPUs. It has no value, no password and no certificate.'],
     fails: [{ code: 2 }]
   },
-  'cpu/overview': {
+  'settings/profiles': {
+    title: 'Site profiles',
+    see: ['The profiles of this computer. Press one to check it, and to see its CPUs and its settings.'],
+    can: [['Open', PAGE, 'Changes the site of the page. The live values stop, and a plan that waits is dropped.'], ['Add a site', PAGE, 'Makes a profile. It shows what it writes, and asks.'],
+      ['Save', PAGE, 'Changes the settings of the profile, and keeps the rest of the file.'], ['Delete', PAGE, 'Deletes the file, after a question. The trail of changes stays.']],
+    know: ['A profile is one JSON file in the directory that this tab shows.', 'A read-only profile does not change here. A person removes its lock in the file.',
+      'A profile lists what an AI agent may write. The page shows the list, and never changes it.'],
+    fails: [{ code: 2 }, { code: 5 }]
+  },
+  'device/overview': {
     title: 'One CPU',
     see: ['What the CPU is: product, firmware, serial number, and the names of the project.',
       'How it is: its state, its protection and its clock.',
@@ -181,7 +217,7 @@ export const TOPICS = {
       'Each change goes to the audit trail, with its result.'],
     fails: [{ hints: ['WRONG_RACK_OR_SLOT'] }, { hints: ['PUT_GET_OFF'] }, { hints: ['CERTIFICATE_NOT_TRUSTED'] }, { code: 3 }]
   },
-  'cpu/values': {
+  'device/values': {
     title: 'Values of the CPU',
     see: ['Your list of values: those of the site profile, and those that you add.',
       'Each value with its type, when it was read, and a small trend while Live is on.',
@@ -190,7 +226,7 @@ export const TOPICS = {
       ['Browse the names', READS, 'The variables of an S7-1200 or S7-1500, as a tree. Press one to add it.'],
       ['Read again', READS, 'At the top of the CPU: one read of the CPU and of the whole list.'],
       ['Live', READS, 'Reads again and again, and marks each change. It ends when you switch it off, after its longest time, or with the page.'],
-      ['Write…', CHANGES, 'The page shows the value now and the new one, then asks. Way back: Undo in the tab Changes.'],
+      ['Write…', CHANGES, 'The page shows the value now and the new one, then asks. Way back: Undo, in Changes.'],
       ['Save CSV', PAGE, 'The values that Live collected, with their times.']],
     know: ['DB1.DBD4:REAL is the data block 1, the double word at the octet 4, read as a REAL.',
       'The page sends nothing when the value in the CPU changed after the question.',
@@ -199,7 +235,7 @@ export const TOPICS = {
     fails: [{ hints: ['PUT_GET_OFF'] }, { hints: ['OPTIMIZED_BLOCK'] }, { hints: ['BLOCK_MISSING'] }, { hints: ['OFFSET_PAST_END'] },
       { hints: ['WRITE_PROTECTED'] }, { hints: ['PASSWORD_MISSING'] }]
   },
-  'cpu/program': {
+  'device/program': {
     title: 'Blocks of the program',
     see: ['The blocks in the CPU: their kind, their number and their language.', 'The names of the data blocks, when the CPU gives them by name.'],
     can: [['Read again', READS, 'Lists the blocks, of all kinds or of one.'],
@@ -207,9 +243,9 @@ export const TOPICS = {
     know: ['OB: organization block. FC and FB: functions and function blocks. DB: data block. SFC, SFB and SDB belong to the system.',
       'The page loads no block into a CPU.',
       'A saved block is in the format of the CPU. It is not the source of the project.'],
-    fails: [{ code: 4, view: 'cpu/program' }, { hints: ['PROTECTION_LEVEL'] }]
+    fails: [{ code: 4, view: 'device/program' }, { hints: ['PROTECTION_LEVEL'] }]
   },
-  'cpu/checks': {
+  'device/checks': {
     title: 'Checks of the CPU',
     see: ['How this program works with your CPU: each function that reads, over both ways, with its result.',
       'A report of the run, to save.'],
@@ -223,7 +259,7 @@ export const TOPICS = {
       'After a write without an answer, a value can still change. The result then stays on every view until you read it.'],
     fails: [{ hints: ['CERTIFICATE_NOT_TRUSTED'] }, { hints: ['PASSWORD_MISSING'] }, { code: 3 }]
   },
-  'cpu/compare': {
+  'compare/snapshots': {
     title: 'Snapshots and differences',
     see: ['The snapshots of this run, and those that you opened.', 'What changed between two of them, or between one and the CPU now.'],
     can: [['Take a snapshot', READS, 'Saves the identity and the values. Choose what it reads.'],
@@ -235,18 +271,6 @@ export const TOPICS = {
       'The files end with the program. Save what you need.',
       'A simulated CPU can start with the values of a snapshot.'],
     fails: [{ hints: ['PUT_GET_OFF'] }, { code: 3 }]
-  },
-  'cpu/changes': {
-    title: 'Changes of this CPU',
-    see: ['Each change that this program sent to the CPU: from this page, from the command line, or from an AI agent.',
-      'What it wrote, the value before, and whether the CPU took it.'],
-    can: [['Undo…', CHANGES, 'Writes the values before back, for all the writes of one session. The page asks first.'],
-      ['Read again', PAGE, 'Reads the audit trail of this computer.']],
-    know: ['Undo refuses when the CPU holds another value now: somebody or the program changed it.',
-      'A stop, a start and the clock have no value before. Undo cannot take them back.',
-      'No answer: the CPU can hold the new value, or not. Read the value before you decide.',
-      'The audit trail is a file of this computer. Changes from other computers are not in it.'],
-    fails: [{ code: 5 }, { hints: ['PROGRAM_CHANGED'] }]
   },
   watch: {
     title: 'Watch',
@@ -260,7 +284,7 @@ export const TOPICS = {
       'Live ends when you close the page.'],
     fails: [{ hints: ['PUT_GET_OFF'] }, { hints: ['NO_FREE_CONNECTION'] }, { code: 3 }]
   },
-  checkout: {
+  'checks/plan': {
     title: 'Checkout plans',
     see: ['A plan: the steps that check a new installation, over one CPU or more.', 'The result of each step, and the reports.'],
     can: [['Upload…', PAGE, 'Opens a plan of your computer. It runs nothing.'],
@@ -290,12 +314,15 @@ export const TOPICS = {
     see: ['The audit trail of this computer: each change that this program sent to a CPU, with its result.',
       'From this page, from the command line, and from an AI agent.'],
     can: [['Undo…', CHANGES, 'Writes the values before back, for all the writes of one session. The page asks first.'],
+      ['Changes of', PAGE, 'Shows the changes of one CPU, or of all of them.'],
       ['Undo the last change…', CHANGES, 'The same, for the newest session that wrote a value.']],
     know: ['Each change has a line before it and a line with its result. Without the first line, the program sends nothing.',
       'Undo refuses when the CPU holds another value now.',
       'A stop, a start and the clock have no value before.',
+      'No answer: the CPU can hold the new value, or not. Read the value before you decide.',
+      'The audit trail is a file of this computer. Changes from other computers are not in it.',
       'This is the only way back for a write of an AI agent.'],
-    fails: [{ code: 5 }, { code: 3 }]
+    fails: [{ code: 5 }, { hints: ['PROGRAM_CHANGED'] }, { code: 3 }]
   },
   'settings/agent': {
     title: 'AI agents',
@@ -324,12 +351,11 @@ export const TOPICS = {
 };
 
 /** The keys of the page. */
-export const KEYS = [['/', 'Filter the list'], ['Ctrl K', 'Search'], ['?', 'This help'], ['Esc', 'Close a pane or a dialog'],
+export const KEYS = [['/', 'Filter the list'], ['Ctrl+K', 'Search'], ['?', 'This help'], ['Esc', 'Close a pane or a dialog'],
   ['↑ ↓ Enter', 'Move in a list, and open']];
 
-/** The topic of a place of the page. */
+/** The topic of a place of the page: its key, then its text. A view can have one topic for all its tabs. */
 export function topic(route) {
-  const first = { site: 'cpus', cpu: 'overview', settings: 'agent' };
-  const key = TOPICS[route.view] ? route.view : route.view + '/' + (route.tab || first[route.view]);
-  return [key, TOPICS[key] || TOPICS['site/cpus']];
+  const key = route.view + (route.tab ? '/' + route.tab : '');
+  return [key, TOPICS[key] || TOPICS[route.view] || TOPICS['site/cpus']];
 }

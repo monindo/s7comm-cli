@@ -18,6 +18,7 @@ Start with [Read your first value](tutorials/read-your-first-value.md). `s7 COMM
 - [Undo a change](how-to/undo-a-change.md): the audit trail and the way back.
 - [Run serve as a service](how-to/run-serve-as-a-service.md): publish values, accept writes, metrics and containers.
 - [Use the page](how-to/use-the-page.md): read and write in a browser.
+- [Open the page from the menu](how-to/open-the-page-from-the-menu.md): start it with one press.
 - [Connect an AI agent](how-to/connect-an-ai-agent.md): the tools of `s7 mcp`.
 - [Install the agent skills](how-to/install-agent-skills.md): teach an agent to use the command safely.
 - [Report a protocol anomaly](how-to/report-a-protocol-anomaly.md): send a problem to the project.
